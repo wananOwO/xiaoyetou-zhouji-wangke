@@ -12,6 +12,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'web');
 const dest = path.join(root, 'mobile', 'www');
 
+const appIcon = path.join(root, 'assets', 'kosaki-icon.png');
+fs.mkdirSync(path.join(src, 'assets'), { recursive: true });
+fs.copyFileSync(appIcon, path.join(src, 'assets', 'kosaki-icon.png'));
+
 // 先生成 web/core/（浏览器版引擎），否则 App 里的本机模式会缺少引擎代码
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build-core.mjs')], { stdio: 'inherit' });
 

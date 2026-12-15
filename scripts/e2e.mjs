@@ -340,6 +340,7 @@ try {
     'web/manifest.webmanifest',
     'web/icon.svg',
     'web/assets/kosaki-bg.jpg',
+    'web/assets/kosaki-icon.png',
     'assets/kosaki-icon.svg',
     'assets/kosaki-icon.png',
     'web/engine-api.mjs',
@@ -408,7 +409,7 @@ try {
   check('全新响应式玻璃界面已接入', /login-visual/.test(css) && /workspace-grid/.test(css) && /overview-grid/.test(html));
   check('登录表单有样式', /\.field input/.test(css) && /\.login-card/.test(css));
   check('验证码每次登录前后重置', /discardCaptcha\(\)/.test(js) && /captcha-host/.test(js));
-  check('PWA 与 Android 图标都使用背景图裁切头像', /kosaki-icon\.png/.test(html) && /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'web/manifest.webmanifest'), 'utf8')));
+  check('PWA 与 Android 图标都使用背景图裁切头像', /kosaki-icon\.png/.test(html) && /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'web/manifest.webmanifest'), 'utf8')) && fs.existsSync(path.join(ROOT, 'web/assets/kosaki-icon.png')));
   check('没有内嵌页面残留样式', !/\.frame-wrap/.test(css));
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'mobile/capacitor.config.json'), 'utf8'));
   check('Capacitor 已开原生 HTTP（绕过 CORS）', cfg.plugins?.CapacitorHttp?.enabled === true);
