@@ -2,7 +2,7 @@
  * 生成 App 图标（纯 JS 写 PNG，不引入任何图形库、不下载任何素材）。
  *
  * 素材来源两选一：
- *   1) 设计稿图片：`assets/app-icon.png`，或 `dist/*.png` 里最新的一张
+ *   1) 设计稿图片：`assets/kosaki-icon.png`，`assets/app-icon.png`，或 `dist/*.png` 里最新的一张
  *      —— 自动**切圆角**（安卓原生图标是方的，这里把四角做成透明圆角/正圆）
  *   2) 没有素材时退回手绘的「双箭头」图形
  *
@@ -35,6 +35,8 @@ function newestDistPng() {
 function resolveSource() {
   const explicit = process.argv[2];
   if (explicit) return { file: path.resolve(explicit), auto: false };
+  const brand = path.join(ROOT, 'assets', 'kosaki-icon.png');
+  if (fs.existsSync(brand)) return { file: brand, auto: false };
   const assets = path.join(ROOT, 'assets', 'app-icon.png');
   if (fs.existsSync(assets)) return { file: assets, auto: false };
   const dropped = newestDistPng();

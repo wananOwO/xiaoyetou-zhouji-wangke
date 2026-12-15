@@ -1,11 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#2ea043"/>
-      <stop offset="100%" stop-color="#1f6feb"/>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9efff"/>
+      <stop offset="1" stop-color="#8e9fe8"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#314a94"/>
+      <stop offset="1" stop-color="#111d4d"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#g)"/>
-  <text x="64" y="88" font-family="-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif"
-        font-size="68" font-weight="700" fill="#fff" text-anchor="middle">职</text>
+  <rect width="128" height="128" rx="29" fill="url(#sky)"/>
+  <circle cx="64" cy="53" r="47" fill="#fff" opacity=".3"/>
+  <path d="M22 128c3-25 17-39 42-39s39 14 42 39" fill="#eff6ff"/>
+  <path d="M28 60c-2-30 12-48 36-48s38 19 35 50l-8 38H37z" fill="url(#hair)"/>
+  <path d="M43 47c0-16 8-25 21-25s21 9 21 25v24c0 17-9 27-21 27S43 88 43 71z" fill="#fff3ed"/>
+  <path d="M38 51c-3-25 8-39 27-39 20 0 30 14 24 40-9-3-16-10-20-21-7 11-18 18-31 20z" fill="url(#hair)"/>
+  <path d="M49 66c3-4 7-4 10 0m10 0c3-4 7-4 10 0" fill="none" stroke="#253c82" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="55" cy="70" r="3" fill="#527cd0"/><circle cx="75" cy="70" r="3" fill="#527cd0"/>
+  <path d="M57 82c4 4 10 4 14 0" fill="none" stroke="#bd777b" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M47 98l17 13 17-13 10 30H37z" fill="#f9fbff" stroke="#91b7e8" stroke-width="2"/>
+  <path d="M103 36c5-8 14-6 14 1 1 6-6 11-13 15-8-4-14-9-12-15 1-7 10-9 11-1z" fill="#7494dc" stroke="#fff" stroke-width="1.5"/>
+  <path d="M103 37v10m-6-8 6 7m8-7-8 7" fill="none" stroke="#dceaff" stroke-width="1.4" stroke-linecap="round"/>
 </svg>

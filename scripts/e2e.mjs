@@ -340,6 +340,8 @@ try {
     'web/manifest.webmanifest',
     'web/icon.svg',
     'web/assets/kosaki-bg.jpg',
+    'assets/kosaki-icon.svg',
+    'assets/kosaki-icon.png',
     'web/engine-api.mjs',
     'web/core/index.mjs',
     'web/core/platforms/icve.mjs',
@@ -377,6 +379,7 @@ try {
   check('界面显示版本号（好确认装的是不是新包）', /id="appVersion"/.test(html) && /APP_VERSION = 'v/.test(js));
   check('昼夜主题切换已接入', /themeToggle/.test(html) && /applyTheme/.test(js) && /data-theme/.test(css));
   check('背景视差与玻璃氛围层已接入', /scene-bg/.test(html) && /kosaki-bg\.jpg/.test(css) && /pointermove/.test(js));
+  check('小咲品牌素材已接入 APK launcher 图标生成', /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'scripts/make-icons.mjs'), 'utf8')) && fs.existsSync(path.join(ROOT, 'mobile/icons/res/mipmap-xxxhdpi/ic_launcher.png')));
   check('同步按钮不会顺带把折叠面板切了', /preventDefault\(\)/.test(js) && /stopPropagation\(\)/.test(js));
   const iconUses = (html.match(/<use href="#i-/g) || []).length;
   check('图标全部是内联 SVG（无图标字体/外部库）', iconUses >= 7, `${iconUses} 处引用`);

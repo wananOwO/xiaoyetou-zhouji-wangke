@@ -60,6 +60,13 @@ jobs:
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
 
+      - name: 应用新品牌图标
+        run: |
+          node scripts/make-icons.mjs
+          cp -R mobile/icons/res/. mobile/android/app/src/main/res/
+          BG_COLOR="$(node -e "console.log(require('./mobile/icons/adaptive-background.json').color)")"
+          printf '<resources>\n    <color name="ic_launcher_background">%s</color>\n</resources>\n' "$BG_COLOR" > mobile/android/app/src/main/res/values/ic_launcher_background.xml
+
       - name: 编译 debug APK
         working-directory: mobile/android
         run: |
