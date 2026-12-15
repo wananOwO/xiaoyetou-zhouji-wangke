@@ -289,11 +289,19 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
   if (mm && method === 'POST') {
     const { adapter } = adapterFor(mm[1]);
     const { byDomain, courses, errors } = await adapter.listAllCourses();
-    store.replaceCourses(mm[1], courses);
+    const failedDomains = new Set(errors.map((item) => item.domain));
+    const previous = store.coursesOf(mm[1]);
+    const retained = previous.filter((course) => failedDomains.has(course.domain));
+    const merged = [...courses, ...retained];
+    const stale = errors.length === adapter.domainKeys.length && courses.length === 0;
+    if (!stale) store.replaceCourses(mm[1], merged);
     saveSession(mm[1], adapter);
-    bus.log(null, 'info', `🔄 课程同步完成：${courses.length} 门`);
+    const count = stale ? previous.length : merged.length;
+    bus.log(null, stale ? 'warn' : 'info', stale
+      ? `⚠️ 课程同步未成功，保留已有课程：${count} 门`
+      : `🔄 课程同步完成：${count} 门`);
     for (const e of errors) bus.log(null, 'warn', `⚠️ ${e.domain} 同步失败：${e.error}`);
-    return { status: 200, body: { count: courses.length, byDomain, errors } };
+    return { status: 200, body: { count, byDomain, errors, stale } };
   }
 
   mm = m(/^\/api\/accounts\/([\w-]+)\/courses$/);

@@ -7,7 +7,7 @@
 - 应用名称：`小野寺肘击网课`
 - Android 包名：`cn.kosaki.elbowstudy`
 - APK 文件名：`xiaoyetou-zhouji-wangke-debug.apk`
-- 版本：`v0.4.0`
+- 版本：`v0.4.1`
 
 ## 使用方法
 
@@ -15,8 +15,8 @@
 2. 在「我的课程」中同步课程，选择需要处理的课程。
 3. 启动任务，在日志中查看课件处理状态；运行中的任务支持暂停和继续。
 
-界面采用玻璃卡片视觉、背景视差和白天/夜间双主题。背景素材位于 `web/assets/kosaki-bg.jpg`。
-应用图标使用原创小咲蓝白头像，源稿位于 `assets/kosaki-icon.svg`。
+界面采用响应式玻璃层级、背景视差和白天/夜间双主题。背景素材位于 `web/assets/kosaki-bg.jpg`。
+应用图标直接从该背景图裁切人物头像，PNG 源图位于 `assets/kosaki-icon.png`。
 
 ## 从源码构建
 

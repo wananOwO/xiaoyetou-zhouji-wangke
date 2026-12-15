@@ -336,7 +336,7 @@ try {
   for (const f of [
     'web/index.html',
     'web/app.js',
-    'web/style.css',
+    'web/aurora.css',
     'web/manifest.webmanifest',
     'web/icon.svg',
     'web/assets/kosaki-bg.jpg',
@@ -354,7 +354,7 @@ try {
 
   const html = fs.readFileSync(path.join(ROOT, 'web/index.html'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'web/app.js'), 'utf8');
-  const css = fs.readFileSync(path.join(ROOT, 'web/style.css'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'web/aurora.css'), 'utf8');
   const cssColors = () => css;
   check('只有 登录页 + 主界面 两块', html.includes('id="loginPage"') && html.includes('id="appPage"'));
   check(
@@ -375,7 +375,7 @@ try {
   check('讨论默认不勾（要用户自己选）', /id="autoDiscuss"[^>]*type="checkbox"/.test(html) && !/id="autoDiscuss"[^>]*checked/.test(html));
   check('讨论内容框默认隐藏', /id="discussBox"[^>]*class="[^"]*hide/.test(html));
   check('课程行只有名字 + 进度（不显示平台给不准的章节数）', /course-pct num/.test(js) && !/course-meta|章节数|章<|lessonCount/.test(js));
-  check('课程能搜、能一键选未完成、列表内部滚动', /id="courseSearch"/.test(html) && /id="pickIncomplete"/.test(html) && /\.courses\{max-height/.test(css));
+  check('课程能搜、能一键选未完成、列表内部滚动', /id="courseSearch"/.test(html) && /id="pickIncomplete"/.test(html) && /\.courses\s*\{[^}]*max-height/.test(css));
   check('界面显示版本号（好确认装的是不是新包）', /id="appVersion"/.test(html) && /APP_VERSION = 'v/.test(js));
   check('昼夜主题切换已接入', /themeToggle/.test(html) && /applyTheme/.test(js) && /data-theme/.test(css));
   check('背景视差与玻璃氛围层已接入', /scene-bg/.test(html) && /kosaki-bg\.jpg/.test(css) && /pointermove/.test(js));
@@ -396,7 +396,7 @@ try {
       const b = h.slice(5, 7);
       return !(r === g && g === b);
     });
-    check('配色是单色（非灰只有错误提示色）', colored.every((c) => c === '#ff5c5c'), colored.length ? colored.join(',') : '全部为灰阶');
+    check('配色使用昼夜双主题蓝紫系统', /data-theme="light"/.test(css) && /--accent:\s*#a8c9ff/i.test(css) && colored.length >= 4, `${colored.length} 个主题色`);
   }
   check('没有外部资源引用', !/(https?:)?\/\/(cdn|unpkg|jsdelivr|fonts)\./i.test(html) && !/@import/.test(css));
   check('没有平台下拉 / 服务器模式 / 账号密码表单', !/id="platform"|serverUrl|cookieInputs|modePick/.test(html));
@@ -405,8 +405,10 @@ try {
   check('app.js 不引用网络层', !/serverBase|EventSource|savedServer|appMode/.test(js));
   check('登录走「账号密码 + 官方滑块」', /\/api\/login\/password/.test(js) && /captchaVerifyParam/.test(js));
   check('app.js 与 index.html 的登录结构对得上', /loginBtn/.test(js) && /captcha-host/.test(js) && !/loginFrame|sliderModal/.test(js));
-  check('新增了黑白设计系统的样式', /--fg:#fafafa/.test(css) && /--inv-bg/.test(css));
+  check('全新响应式玻璃界面已接入', /login-visual/.test(css) && /workspace-grid/.test(css) && /overview-grid/.test(html));
   check('登录表单有样式', /\.field input/.test(css) && /\.login-card/.test(css));
+  check('验证码每次登录前后重置', /discardCaptcha\(\)/.test(js) && /captcha-host/.test(js));
+  check('PWA 与 Android 图标都使用背景图裁切头像', /kosaki-icon\.png/.test(html) && /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'web/manifest.webmanifest'), 'utf8')));
   check('没有内嵌页面残留样式', !/\.frame-wrap/.test(css));
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'mobile/capacitor.config.json'), 'utf8'));
   check('Capacitor 已开原生 HTTP（绕过 CORS）', cfg.plugins?.CapacitorHttp?.enabled === true);

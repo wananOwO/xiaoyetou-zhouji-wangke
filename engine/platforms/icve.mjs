@@ -38,7 +38,7 @@ export const PROGRESS_KIND = {
 
 /** SPOC 那一套接口形状（资源库/数字教程沿用同一形状，但路径未实测） */
 const SPOC_SHAPE = {
-  COURSES: '/spoc/courseInfoStudent/myCourseList',
+  COURSES: '/spoc/courseInfoStudent/myCourseListNew',
   TREE: '/spoc/courseDesign/study/record',
   REPORT: '/spoc/studyRecord/update',
   DISCUSS_LIST: '/spoc/courseInfoDiscuss/list',
@@ -79,6 +79,7 @@ export const DOMAIN_SPECS = {
     origin: 'https://ai.icve.com.cn',
     baseUrl: env.ICVE_MOOC_BASE || 'https://ai.icve.com.cn/prod-api',
     listBaseUrl: ZJY2,                                     // 课程列表在 zjy2
+    listTokenDomain: 'spoc',                               // zjy2 列表接口要用 zjy2/SPOC 域的会话
     passLoginUrl: 'https://ai.icve.com.cn/prod-api/auth/passLogin',
     passLoginFallback: 'https://mooc.icve.com.cn/prod-api/auth/passLogin',
     loginUrl: env.ICVE_MOOC_LOGIN_URL || 'https://mooc.icve.com.cn/#/loginPage',
@@ -104,7 +105,7 @@ export const DOMAIN_SPECS = {
       ...SPOC_SHAPE,
       COURSES: env.ICVE_EP_RES_COURSES || '/teacher/courseInfoStudent/myCourseList',
     },
-    query: { COURSES: { pageNum: 1, pageSize: 9999 } },
+    query: { COURSES: { pageNum: 1, pageSize: 100 } },
     unverified: ['TREE', 'REPORT', 'DISCUSS_LIST', 'DISCUSS_REPLY'],
   },
 };
@@ -152,19 +153,56 @@ function decodeJwt(token) {
   }
 }
 
-/** 宽松取数组：真实接口的列表有时在 rows，有时在 data.list，有时就在 data —— 全试一遍 */
+const ARRAY_FIELDS = ['rows', 'list', 'records', 'courseList', 'courseInfoList', 'courseRecords'];
+const WRAPPER_FIELDS = ['data', 'result', 'page', 'payload'];
+
+/** API 返回层级会因板块不同而变化；优先选非空课程数组，避免空外层覆盖有效内层数据。 */
+function findArray(root) {
+  const visited = new Set();
+  let empty = null;
+  const visit = (node, depth = 0) => {
+    if (depth > 6 || node == null) return null;
+    if (Array.isArray(node)) {
+      if (node.length) return { rows: node, found: true };
+      empty ||= { rows: node, found: true };
+      return null;
+    }
+    if (typeof node !== 'object' || visited.has(node)) return null;
+    visited.add(node);
+    for (const field of ARRAY_FIELDS) {
+      if (!Array.isArray(node[field])) continue;
+      if (node[field].length) return { rows: node[field], found: true };
+      empty ||= { rows: node[field], found: true };
+    }
+    for (const field of WRAPPER_FIELDS) {
+      const found = visit(node[field], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(root) || empty || { rows: [], found: false };
+}
+
 function pickArray(root) {
-  if (root == null) return [];
-  if (Array.isArray(root)) return root;
-  const cands = [
-    root.rows, root.list, root.records,
-    root.data?.rows, root.data?.list, root.data?.records, root.data?.data,
-    root.data?.data?.records, root.data?.data?.list,
-    root.result?.rows, root.result?.list, root.result?.records,
-    root.data,
-  ];
-  for (const c of cands) if (Array.isArray(c)) return c;
-  return [];
+  return findArray(root).rows;
+}
+
+function responseTotal(root) {
+  const visited = new Set();
+  const visit = (node, depth = 0) => {
+    if (!node || typeof node !== 'object' || Array.isArray(node) || depth > 6 || visited.has(node)) return null;
+    visited.add(node);
+    for (const field of ['total', 'totalCount', 'totalRecords', 'recordsTotal']) {
+      const value = Number(node[field]);
+      if (Number.isFinite(value) && value >= 0) return value;
+    }
+    for (const field of WRAPPER_FIELDS) {
+      const value = visit(node[field], depth + 1);
+      if (value !== null) return value;
+    }
+    return null;
+  };
+  return visit(root);
 }
 
 const str = (node, ...fields) => {
@@ -308,7 +346,7 @@ export class IcveAdapter extends BaseAdapter {
     if (!cfg?.listBaseUrl || cfg.listBaseUrl === cfg.baseUrl) return this.client(domain);
     const key = `${domain}:list`;
     if (!this.clients.has(key)) {
-      const token = this.tokenOf(domain);
+      const token = this.tokenOf(cfg.listTokenDomain || domain);
       this.clients.set(key, new HttpClient({
         baseUrl: cfg.listBaseUrl,
         jar: CookieJar.fromJSON(this.account.session?.domains?.[domain]?.jar),
@@ -364,7 +402,9 @@ export class IcveAdapter extends BaseAdapter {
         err.tokenExpired = true;
         throw err;
       }
-      if (code === 500 || data.success === false) throw new Error(`${label}：${data.msg || '接口返回失败'}`);
+      if ((Number.isFinite(code) && code >= 400) || data.success === false) {
+        throw new Error(`${label}：${data.msg || data.message || `接口返回 ${code}`}`);
+      }
     }
     return data;
   }
@@ -593,9 +633,48 @@ export class IcveAdapter extends BaseAdapter {
       // 没有课程列表路径就直说，不猜一个路径糊出个「0 门课」
       throw new Error(`${cfg.label} 的课程列表路径还没校准`);
     }
-    const data = await this.listClient(d).get(cfg.ep.COURSES, { query: cfg.query?.COURSES || { pageNum: 1, pageSize: 100 } });
-    this.#assertOk(data, `${cfg.label} 课程列表`);
-    return pickArray(data).map((x) => this.#mapCourse(x, d));
+    const baseQuery = cfg.query?.COURSES || { pageNum: 1, pageSize: 100 };
+    const all = [];
+    const seen = new Set();
+    const pageFingerprints = new Set();
+    let rawCount = 0;
+
+    for (let pageNum = 1; pageNum <= 100; pageNum++) {
+      const data = await this.listClient(d).get(cfg.ep.COURSES, {
+        query: { ...baseQuery, pageNum },
+      });
+      this.#assertOk(data, `${cfg.label} 课程列表`);
+      const page = findArray(data);
+      if (!page.found) throw new Error(`${cfg.label} 课程列表：响应中没有可识别的课程数组`);
+      const rows = page.rows;
+      if (!rows.length) return all.map((x) => this.#mapCourse(x, d));
+
+      const fingerprint = rows.map((item) => {
+        const mapped = this.#mapCourse(item, d);
+        return mapped.courseInfoId || mapped.courseId || mapped.classId
+          ? `${mapped.courseInfoId}|${mapped.courseId}|${mapped.classId}`
+          : JSON.stringify(item);
+      }).sort().join('\n');
+      if (pageFingerprints.has(fingerprint)) {
+        throw new Error(`${cfg.label} 课程列表：第 ${pageNum} 页与前页重复，已停止以免保存不完整列表`);
+      }
+      pageFingerprints.add(fingerprint);
+
+      rawCount += rows.length;
+      for (const item of rows) {
+        const mapped = this.#mapCourse(item, d);
+        const key = mapped.courseInfoId || mapped.courseId || mapped.classId
+          ? `${mapped.courseInfoId}|${mapped.courseId}|${mapped.classId}`
+          : JSON.stringify(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        all.push(item);
+      }
+
+      const total = responseTotal(data);
+      if (total !== null && rawCount >= total) return all.map((x) => this.#mapCourse(x, d));
+    }
+    throw new Error(`${cfg.label} 课程列表：超过 100 页，已停止以免保存不完整列表`);
   }
 
   /** 所有板块一起拉，返回 { byDomain, courses, errors } */

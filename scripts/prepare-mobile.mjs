@@ -451,7 +451,7 @@ step(6, 'APK 内容自检');
     `$z.Dispose()`,
   ], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
 
-  const need = ['assets/public/index.html', 'assets/public/app.js', 'assets/public/style.css', 'assets/public/core/platforms/icve.mjs'];
+  const need = ['assets/public/index.html', 'assets/public/app.js', 'assets/public/aurora.css', 'assets/public/core/platforms/icve.mjs'];
   for (const n of need) if (!entries.includes(n)) die(`APK 里缺 ${n}`);
 
   // 用 PowerShell 解 zip 太啰嗦，直接拿 node 的 zlib 读不了 zip；改用 Expand-Archive 到临时目录

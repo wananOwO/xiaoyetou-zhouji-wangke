@@ -102,7 +102,7 @@ APK 校验结果：
 | 签名 | v1 + v2（Android Debug 证书，SHA-1 `853a04df…`） |
 | zipalign | Verification succesful |
 | 明文 HTTP | `android:usesCleartextTraffic="true"` |
-| 内置 Web 资源 | `assets/public/{index.html,app.js,style.css,icon.svg,manifest.webmanifest}` |
+| 内置 Web 资源 | `assets/public/{index.html,app.js,aurora.css,icon.svg,manifest.webmanifest}` |
 
 安装到手机：
 

@@ -54,9 +54,11 @@ X-AI-Token: Bearer <access_token>
 
 | 板块 | 请求 | 列表在哪 |
 |---|---|---|
-| spoc | `GET {spoc}/spoc/courseInfoStudent/myCourseList?pageNum=1&pageSize=100` | `rows` |
-| mooc | `GET {zjy2}/spoc/course/mooc/getMyCourseList?pageNum=1&pageSize=9999&selectType=0&courseType=0` | `rows` |
-| resource | `GET {zyk}/teacher/courseInfoStudent/myCourseList?pageNum=1&pageSize=9999` | `rows` |
+| spoc | `GET {spoc}/spoc/courseInfoStudent/myCourseListNew?pageNum=1&pageSize=100` | `rows`，分页读取 |
+| mooc | `GET {zjy2}/spoc/course/mooc/getMyCourseList?pageNum=1&pageSize=9999&selectType=0&courseType=0` | `rows`；列表使用 zjy2/SPOC access token |
+| resource | `GET {zyk}/teacher/courseInfoStudent/myCourseList?pageNum=1&pageSize=100` | `rows`，分页读取 |
+
+课程列表按 `total` / `totalCount` 读取多页；未返回总数时持续翻页到空页。若接口响应不含可识别的课程数组、返回业务错误或重复同页，则将本次同步标记为失败，不会把旧课程清空。
 
 ⚠️ **SPOC 的三个 id 缺一不可**：`courseId` / `courseInfoId` / `classId`。
 提交时少一个，平台就报「课程不存在」。

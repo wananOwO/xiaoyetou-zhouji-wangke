@@ -72,7 +72,7 @@ App 不猜滑块轨迹、不做图像识别、也不缓存验证结果。
 | `web/app.js` | `onLoginClick` → `askCaptcha`（拉起官方滑块）→ `doPasswordLogin` |
 | `web/engine-api.mjs` | `POST /api/login/password`：换 token → 探测 → 建账号 |
 | `engine/platforms/icve.mjs` | `loginByPassword()` / `useLoginToken()` / `#passLogin()` |
-| `web/style.css` | `.login-card` / `.field`（黑白表单） |
+| `web/aurora.css` | 登录表单、玻璃视觉和响应式布局 |
 
 ## 兜底路径
 

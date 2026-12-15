@@ -31,7 +31,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
    * 版本号：装的是新包还是旧包，看这个一眼就知道。
    * 改了界面一定跟着改这里，否则"我明明改了怎么没生效"又要扯半天。
    */
-  const APP_VERSION = 'v0.4.0';
+  const APP_VERSION = 'v0.4.1';
 
   function applyTheme(theme, persist = true) {
     const next = theme === 'light' ? 'light' : 'dark';
@@ -40,11 +40,11 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     const light = next === 'light';
     $$('#themeToggle, #themeToggleLogin').forEach((button) => {
       if (!button) return;
-      button.querySelector('.theme-icon').textContent = light ? '☾' : '☼';
+      button.querySelector('.theme-icon use')?.setAttribute('href', light ? '#i-moon' : '#i-sun');
       button.querySelector('.theme-label').textContent = light ? '夜间' : '白天';
       button.setAttribute('aria-label', light ? '切换到夜间模式' : '切换到白天模式');
     });
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#eef5ff' : '#07111f');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#e8eef7' : '#0b1422');
   }
 
   function bindAtmosphere() {
@@ -152,6 +152,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
 
   function bindLogin() {
     $('#switchAccount').addEventListener('click', () => {
+      discardCaptcha();
       showApp(false);
       setLoginMsg('');
       setTimeout(() => $('#username')?.focus(), 200);
@@ -174,8 +175,26 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     } catch (err) {
       setLoginMsg(err.message || '登录失败', 'err');
     } finally {
+      discardCaptcha();
       $('#loginBtn').disabled = false;
       $('#loginText').textContent = '登录';
+    }
+  }
+
+  function discardCaptcha() {
+    if (pendingCaptchaResolve) {
+      pendingCaptchaResolve('');
+      pendingCaptchaResolve = null;
+    }
+    const instance = captchaInstance;
+    captchaInstance = null;
+    try { instance?.hide?.(); } catch { /* 组件可能已经关闭 */ }
+    try { instance?.destroy?.(); } catch { /* SDK 版本不一定提供 destroy */ }
+    const host = $('#captcha-host');
+    if (host) {
+      const replacement = document.createElement('div');
+      replacement.id = 'captcha-host';
+      host.replaceWith(replacement);
     }
   }
 
@@ -371,7 +390,9 @@ import { normalizeCaptchaParam } from './captcha.mjs';
       $('#coursesCard').open = true;     // 同步完自动展开，不然刷了个寂寞
       await Promise.all([refreshDomains(), loadCourses()]);
       const failed = (r.errors || []).filter((e) => e.error);
-      toast(`同步完成：${r.count} 门${failed.length ? `（${failed.length} 个板块失败）` : ''}`, 2600);
+      toast(r.stale
+        ? `同步失败，已保留原有课程：${r.count} 门`
+        : `同步完成：${r.count} 门${failed.length ? `（${failed.length} 个板块失败）` : ''}`, 3000);
       if (failed.length) appendLog('⚠️ ' + failed.map((f) => `${f.domain}: ${f.error}`).join('；'));
     } catch (err) {
       toast('同步失败：' + err.message, 3000);
@@ -473,6 +494,9 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     const pct = all.length
       ? Math.round((all.reduce((s, c) => s + Math.min(100, Number(c.percent) || 0), 0) / all.length) * 10) / 10
       : 0;
+    $('#courseCount').textContent = String(all.length);
+    $('#todoCount').textContent = String(undone);
+    $('#overallProgress').textContent = `${pct}%`;
     $('#coursesStat').textContent = all.length
       ? `${all.length} 门 · 未完成 ${undone} · 整体 ${pct}%`
       : '未同步';
