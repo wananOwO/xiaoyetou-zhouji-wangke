@@ -443,7 +443,7 @@ step(6, 'APK 内容自检');
   const problems = [];
   const required = [
     'index.html', 'app.js', 'aurora.css', 'engine-api.mjs', 'captcha.mjs', 'manifest.webmanifest',
-    'assets/coast.png', 'assets/kosaki-icon.png', 'core/platforms/icve.mjs', 'core/tasks/brush.mjs',
+    'assets/coast.png', 'assets/kosaki-icon.png', 'core/platforms/icve.mjs', 'core/tasks/brush.mjs', 'core/diagnostics.mjs',
   ];
   const files = new Set(required);
   for (const file of fs.readdirSync(web, { recursive: true })) {

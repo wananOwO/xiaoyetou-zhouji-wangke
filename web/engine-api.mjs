@@ -1,5 +1,6 @@
 /** WebView 内的本地 API。两种登录方式都复用首次读取到的课程列表。 */
 import { bus } from './core/bus.mjs';
+import { diagnosticReason, logDiagnostic } from './core/diagnostics.mjs';
 import { TaskQueue } from './core/queue.mjs';
 import { Store } from './core/store.mjs';
 import { createAdapter } from './core/platforms/index.mjs';
@@ -15,6 +16,7 @@ function loadDb() {
     const raw = localStorage.getItem(DB_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
+    logDiagnostic('cache', { source: 'restore', result: 'fail', reason: 'storage' });
     return null;
   }
 }
@@ -41,6 +43,7 @@ function saveDb(db) {
       write(tiny);
       bus.log(null, 'warn', '⚠️ 本地存储接近上限，已自动精简历史任务日志');
     } catch {
+      logDiagnostic('cache', { result: 'fail', reason: 'storage' });
       console.warn('[store] 本地存储写入失败：', err?.message || err);
     }
   }
@@ -140,7 +143,13 @@ function saveAccount({ adapter, username, info, okDomains }) {
     : store.addAccount({ platform: 'icve', username, credential: {}, ...patch });
 }
 
-function cacheCourses(accountId, courses, errors) {
+function courseCounts(courses) {
+  const counts = { spoc: 0, mooc: 0, resource: 0 };
+  for (const { domain } of courses) if (Object.hasOwn(counts, domain)) counts[domain]++;
+  return counts;
+}
+
+function cacheCourses(accountId, courses, errors, source) {
   const failed = new Set(errors.map((e) => e.domain));
   const retained = store.coursesOf(accountId).filter((c) => failed.has(c.domain));
   const stale = failed.size === IcveAdapter.domains.length;
@@ -151,11 +160,14 @@ function cacheCourses(accountId, courses, errors) {
   const count = courses.length + retained.length;
   const sync = { count, errors, stale, retained: retained.length, at: Date.now() };
   store.updateAccount(accountId, { sync });
+  logDiagnostic('cache', { source, ...courseCounts(store.coursesOf(accountId)), retained: retained.length });
+  logDiagnostic('sync', { source, result: stale ? 'stale' : errors.length ? 'partial' : 'ok', count, errors: errors.length });
   return sync;
 }
 
 async function finishLogin(adapter, username, info, exchanged) {
   const courses = [];
+  logDiagnostic('sync', { source: 'login', result: 'start' });
   const probe = await adapter.probeDomains({ onCourses: (_, rows) => courses.push(...rows) });
   const okDomains = [], errors = [];
   for (const [domain, result] of Object.entries(probe)) {
@@ -163,11 +175,12 @@ async function finishLogin(adapter, username, info, exchanged) {
     else errors.push({ domain, error: result.error, tokenExpired: !!result.tokenExpired });
   }
   if (!okDomains.length) {
+    logDiagnostic('sync', { source: 'login', result: 'fail', errors: errors.length });
     const msg = errors.map((e) => `${adapter.cfg(e.domain).short} ${e.error}`).join('；');
     return { status: exchanged ? 401 : 409, body: { msg: `读取课程失败，${msg}`, probe, okDomains } };
   }
   const acc = saveAccount({ adapter, username, info, okDomains });
-  const sync = cacheCourses(acc.id, courses, errors);
+  const sync = cacheCourses(acc.id, courses, errors, 'login');
   store.flush();
   return { status: 200, body: { account: publicAccount(acc), profile: info, probe, okDomains, exchanged, sync } };
 }
@@ -211,6 +224,7 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
    *     → SSO 换 loginToken → 逐板块换 access_token → 探测 → 建账号
    */
   if (method === 'POST' && pathname === '/api/login/password') {
+    logDiagnostic('login', { result: 'start' });
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
     if (!username || !password) return { status: 400, body: { msg: '请输入账号和密码' } };
@@ -231,12 +245,14 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
       });
     } catch (err) {
       // 验证码失效要明确告诉界面，让它重新弹一次滑块
+      logDiagnostic('login', { result: 'fail', reason: diagnosticReason(err) });
       const status = err.captchaExpired ? 409 : err.badCredential ? 401 : 400;
       return { status, body: { msg: String(err.message || err), captchaExpired: !!err.captchaExpired, badCredential: !!err.badCredential } };
     }
 
+    logDiagnostic('login', { result: 'ok' });
     for (const [d, r] of Object.entries(login.exchanged || {})) {
-      if (!r.ok) bus.log(null, 'warn', `⚠️ ${adapter.cfg(d).label} 未拿到 access_token：${r.error}`);
+      if (!r.ok) bus.log(null, 'warn', `⚠️ ${adapter.cfg(d).label} 登录失败，请重新登录`);
     }
 
     return finishLogin(adapter, username, login.profile);
@@ -304,9 +320,13 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
   mm = m(/^\/api\/accounts\/([\w-]+)\/sync$/);
   if (mm && method === 'POST') {
     const { adapter, session } = adapterFor(mm[1]);
+    logDiagnostic('sync', { source: 'manual', result: 'start' });
     const { byDomain, courses, errors } = await adapter.listAllCourses();
-    if (store.findAccount(mm[1])?.session !== session) throw httpError(409, '登录信息已更新，请重新同步');
-    const sync = cacheCourses(mm[1], courses, errors);
+    if (store.findAccount(mm[1])?.session !== session) {
+      logDiagnostic('sync', { source: 'manual', result: 'skip', reason: 'superseded' });
+      throw httpError(409, '登录信息已更新，请重新同步');
+    }
+    const sync = cacheCourses(mm[1], courses, errors, 'manual');
     saveSession(mm[1], adapter);
     store.flush();
     return { status: 200, body: { ...sync, byDomain } };
@@ -315,6 +335,7 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
   mm = m(/^\/api\/accounts\/([\w-]+)\/courses$/);
   if (mm && method === 'GET') {
     const raw = store.coursesOf(mm[1]);
+    logDiagnostic('cache', { source: 'restore', ...courseCounts(raw), count: raw.length });
     const byDomain = {};
     for (const c of raw) {
       const d = c.domain || 'unknown';

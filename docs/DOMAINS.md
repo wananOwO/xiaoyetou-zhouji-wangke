@@ -11,7 +11,7 @@
 | 板块 | key | 真实域名 | 进度语义 | 备注 |
 |---|---|---|---|---|
 | SPOC / 职教云课堂 | `spoc` | `zjy2.icve.com.cn` | 交学习记录 | 主力板块 |
-| MOOC 学院 | `mooc` | `ai.icve.com.cn` | 交学习记录 | **课程列表反而在 `zjy2` 上** |
+| MOOC 学院 | `mooc` | `ai.icve.com.cn` | 交学习记录 | 读取智慧学习中心「我的课程」 |
 | 资源库 | `resource` | `zyk.icve.com.cn` | 交学习记录 | 要带 `Referer: https://zyk.icve.com.cn/icve-study/courseDetailed` |
 | 统一登录 | — | `sso.icve.com.cn` | — | `data/userLoginV2` + `user/userInfo` |
 
@@ -55,10 +55,14 @@ X-AI-Token: Bearer <access_token>
 | 板块 | 首次请求 | 会话 |
 |---|---|---|
 | spoc | `GET {spoc}/spoc/courseInfoStudent/myCourseList?pageNum=1&pageSize=100` | SPOC |
-| mooc | `GET {zjy2}/spoc/course/mooc/getMyCourseList?pageNum=1&pageSize=9999&selectType=0&courseType=0` | 优先 MOOC |
+| mooc | `GET {ai}/course/courseInfo/myCourse?queryType=1&queryStatus=1&pageNum=1&pageSize=8` | MOOC |
 | resource | `GET {zyk}/teacher/courseInfoStudent/myCourseList?pageNum=1&pageSize=9999` | 资源库 |
 
-SPOC 优先使用原版的 `myCourseList`。首屏为空、找不到列表数组，或收到 404、405、410 时，再试同一路径下的 `myCourseListNew`。MOOC 列表位于 `zjy2`，首屏为空或收到 401 时，可使用同一账号在该域已有的 SPOC 会话重试。后续分页沿用首屏选定的接口和会话。
+SPOC 优先使用原版的 `myCourseList`。首屏为空、找不到列表数组，或收到 404、405、410 时，再试同一路径下的 `myCourseListNew`。
+
+MOOC 按智慧学习中心的「我的课程」读取校外公开课（`queryType=1`）。分别分页请求进行中、未开始和已结束（`queryStatus=1/2/3`），选择全部类型时省略 `courseType`。合并后以课程编号、开课编号和班级去重。学院响应中的 `id` 对应开课编号，`displayName` 对应教师。校内私有课由 SPOC 同步。
+
+只有三个状态均为空，或首次请求返回 404、405、410 时，才兼容原有职教云列表。学院会话缺失、过期或业务报错时保留该板块缓存，并标明同步失败。
 
 列表支持 `rows`、`data.list`、`data.records` 等结构，优先读取非空数组及同层的分页信息。有 `total` 或 `totalCount` 时，提前遇到空页或重复页会报告该板块同步失败。没有总数时，读到不足一页的数据、空页或重复页即停止，保留已读到的课程。按课程、开课记录和班级组合去重，同一课程的不同班级可分别显示。
 
@@ -163,7 +167,7 @@ MOOC：进入 MOOC 模式 → 已完成清单 → design/cell 树（N 个节点�
 | 板块 | 状态 |
 |---|---|
 | spoc | 全链路实测 |
-| mooc | 全链路实测 |
+| mooc | 对照学院公开页面核对了列表查询，离线用例覆盖登录首屏及再次同步 |
 | resource | 课程列表实测；章节/上报/讨论是按 SPOC 形状推的 |
 
 没实测的路径可以用环境变量覆盖，不用改代码：

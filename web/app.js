@@ -1,6 +1,7 @@
 /* 职教助手 —— 账号密码登录（滑块是官方的，由界面弹出来给用户自己滑）+ 刷课 + 日志
  * 引擎直接跑在这个页面里（web/engine-api.mjs），没有服务端、没有网络层。 */
 import { normalizeCaptchaParam } from './captcha.mjs';
+import { clearDiagnostics, diagnosticReason, diagnosticText, logDiagnostic } from './core/diagnostics.mjs';
 
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -13,7 +14,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     return localApi;
   }
 
-  const APP_VERSION = 'v0.5.0';
+  const APP_VERSION = 'v0.5.1';
   const state = {
     accountId: null, courses: [], domains: [], picked: new Set(), domain: 'all',
     task: null, sync: null, syncing: false, page: 'courses', captcha: null,
@@ -100,6 +101,48 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     t._t = setTimeout(() => t.classList.remove('show'), ms);
   }
 
+  // 仅由用户连点标题触发。导出独立的诊断记录，绝不复制页面、任务日志或账号数据库。
+  async function copyDiagnostics() {
+    const records = diagnosticText();
+    if (!records) return toast('暂无诊断日志，请先登录或同步课程');
+    const text = `MOOC ${APP_VERSION} · UTC\n${records}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      return toast('已复制诊断日志，可直接粘贴发送');
+    } catch { /* 部分 Android WebView 没有异步剪贴板接口。 */ }
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.rows = 10;
+    field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.append(field);
+    try {
+      field.focus({ preventScroll: true });
+      field.select();
+      field.setSelectionRange(0, text.length);
+      if (document.execCommand('copy')) return toast('已复制诊断日志，可直接粘贴发送');
+    } catch { /* 系统禁止自动复制时，继续提供手动选择。 */ }
+    finally { field.remove(); }
+    field.removeAttribute('style');
+    $('#lessonTitle').textContent = '请长按诊断日志，选择全选并复制';
+    $('#lessonList').replaceChildren(field);
+    $('#lessonSheet').showModal();
+    field.select();
+  }
+
+  function bindDiagnosticExport() {
+    for (const title of $$('#loginForm h1, #coursesPage .title-row h1')) {
+      let taps = 0, firstTap = 0;
+      title.style.touchAction = 'manipulation';
+      title.style.userSelect = 'none';
+      title.addEventListener('click', () => {
+        const now = Date.now();
+        if (!taps || now - firstTap > 1800) { taps = 0; firstTap = now; }
+        if (++taps === 3) { taps = 0; copyDiagnostics(); }
+      });
+    }
+  }
+
   async function req(path, { method = 'GET', body } = {}) {
     const { localRequest } = await getLocal();
     const res = await localRequest(path, {
@@ -137,12 +180,14 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     if (!username || !password) { setLoginMsg('账号和密码都要填', 'err'); return; }
 
     setLoginMsg('正在加载官方安全验证…');
+    logDiagnostic('captcha', { result: 'start' });
     $('#loginBtn').disabled = true;
     try {
       const param = await askCaptcha();
       if (!param) return;   // 用户自己取消了
       await doPasswordLogin(username, password, param);
     } catch (err) {
+      logDiagnostic('login', { result: 'fail', reason: diagnosticReason(err) });
       setLoginMsg(err.message || '登录失败', 'err');
     } finally {
       discardCaptcha();
@@ -174,6 +219,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
       try {
         await ensureCaptcha();
       } catch (err) {
+        logDiagnostic('captcha', { result: 'fail', reason: diagnosticReason(err) === 'timeout' ? 'timeout' : 'load' });
         setLoginMsg(
           captchaInstance ? String(err.message || err) : `安全验证没加载出来（${err.message}）。检查网络后重试。`,
           'err',
@@ -186,6 +232,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
       try {
         captchaInstance.show();
       } catch (err) {
+        logDiagnostic('captcha', { result: 'fail', reason: 'open' });
         pendingCaptchaResolve = null;
         setLoginMsg('安全验证打不开：' + (err.message || err), 'err');
         resolve('');
@@ -243,21 +290,25 @@ import { normalizeCaptchaParam } from './captcha.mjs';
           clearTimeout(timer);
           const captchaVerifyParam = normalizeCaptchaParam(param);
           if (pendingCaptchaResolve) {
+            logDiagnostic('captcha', captchaVerifyParam ? { result: 'ok' } : { result: 'fail', reason: 'empty' });
             pendingCaptchaResolve(captchaVerifyParam);
             pendingCaptchaResolve = null;
           }
         },
         onClose() {
           if (!pendingCaptchaResolve) return;
+          logDiagnostic('captcha', { result: 'cancel' });
           pendingCaptchaResolve('');
           pendingCaptchaResolve = null;
           setLoginMsg('');
         },
         fail() {
+          logDiagnostic('captcha', { result: 'fail', reason: 'captcha' });
           if (pendingCaptchaResolve) { pendingCaptchaResolve(''); pendingCaptchaResolve = null; }
           setLoginMsg('验证没通过，再试一次', 'err');
         },
         getInstance(inst) {
+          logDiagnostic('captcha', { result: 'ready' });
           captchaInstance = inst;
           settled = true;
           clearTimeout(timer);
@@ -279,6 +330,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
       await enter(r.account);
     } catch (err) {
       const msg = err.message || '登录失败';
+      if (!err.data) logDiagnostic('view', { result: 'fail', reason: diagnosticReason(err) });
       setLoginMsg(msg, 'err');
       if (err.data?.captchaExpired || /验证码|人机验证|captcha/i.test(msg)) captchaInstance = null;
     }
@@ -286,6 +338,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
 
 
   function bindActions() {
+    bindDiagnosticExport();
     $$('.theme').forEach((btn) => btn.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
       applyTheme(next);
@@ -294,7 +347,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     $$('[data-go]').forEach((btn) => btn.addEventListener('click', () => navigate(btn.dataset.go)));
     $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); onLoginClick(); });
     $('#reveal').addEventListener('click', () => hidePassword($('#password').type === 'text'));
-    $('#switchAccount').addEventListener('click', showLogin);
+    $('#switchAccount').addEventListener('click', () => { clearDiagnostics(); showLogin(); });
     $('#syncBtn').addEventListener('click', syncCourses);
     $('#syncStatus').addEventListener('click', (e) => {
       if (e.target.closest('button')) showLogin();
@@ -302,7 +355,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     $('#brushBtn').addEventListener('click', startBrush);
     $('#pauseBtn').addEventListener('click', () => taskAction(state.task?.status === 'paused' ? 'resume' : 'pause'));
     $('#stopBtn').addEventListener('click', () => taskAction('stop'));
-    $('#clearLog').addEventListener('click', () => $('#log').replaceChildren());
+    $('#clearLog').addEventListener('click', () => { $('#log').replaceChildren(); clearDiagnostics(); });
     $('#tickSeconds').addEventListener('input', (e) => { $('#tickVal').textContent = `${e.target.value} 秒`; });
     $('#speed').addEventListener('input', (e) => { $('#speedVal').textContent = `${e.target.value}×`; });
     $('#autoDiscuss').addEventListener('change', (e) => $('#discussBox').classList.toggle('hide', !e.target.checked));
@@ -392,6 +445,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
       if (state.page === 'courses' || sync.errors.length) toast(`${summary} · ${sync.count} 门课程`);
     } catch (err) {
       if (account !== state.accountId) return;
+      logDiagnostic('view', { result: 'fail', reason: diagnosticReason(err) });
       toast(`同步失败，${err.message}`);
       appendLog(err.message, Date.now(), 'err');
     } finally {
@@ -423,6 +477,10 @@ import { normalizeCaptchaParam } from './captcha.mjs';
 
   function renderCourses() {
     const list = visibleCourses();
+    logDiagnostic('view', {
+      domain: state.domain, count: state.courses.length, visible: list.length,
+      mooc: list.filter((c) => c.domain === 'mooc').length, filtered: Number(!!$('#courseSearch').value.trim()),
+    });
     const box = $('#courseList');
     $('#pickIncomplete').disabled = !list.some((c) => c.percent < 100);
     updateSelection();
@@ -588,6 +646,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
   }
 
   async function boot() {
+    logDiagnostic('boot', { native: Number(!!window.Capacitor?.isNativePlatform?.()), online: Number(navigator.onLine) });
     $('#appVersion').textContent = APP_VERSION;
     applyTheme(localStorage.getItem('kosaki-elbow-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
     bindActions();
@@ -601,5 +660,8 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     const { domains } = await req(`/api/accounts/${accountId}/domains`);
     if (domains.some((d) => d.loggedIn)) await enter(current);
   }
-  boot().catch((err) => setLoginMsg(`初始化失败，${err.message}`, 'err'));
+  boot().catch((err) => {
+    logDiagnostic('boot', { result: 'fail', reason: diagnosticReason(err) });
+    setLoginMsg(`初始化失败，${err.message}`, 'err');
+  });
 })();

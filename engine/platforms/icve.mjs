@@ -5,7 +5,7 @@
  * 三个板块的真实域名跟直觉不一样，先记下来：
  *
  *   spoc      SPOC / 职教云课堂   https://zjy2.icve.com.cn/prod-api
- *   mooc      MOOC 学院          列表在 zjy2，课件/上报在 https://ai.icve.com.cn/prod-api
+ *   mooc      MOOC 学院          https://ai.icve.com.cn/prod-api（兼容旧版职教云列表）
  *   resource  资源库              https://zyk.icve.com.cn/prod-api
  *
  * 登录是**两段式**：
@@ -22,6 +22,7 @@ import { md5 } from '../runtime/hash.mjs';
 import { ENV } from '../runtime/env.mjs';
 import { BaseAdapter } from './base.mjs';
 import { HttpClient, CookieJar } from '../http.mjs';
+import { diagnosticReason, logDiagnostic } from '../diagnostics.mjs';
 import { spocParam } from '../runtime/aes.mjs';
 import { uuid, sleep, base64ToUtf8 } from '../runtime/env.mjs';
 
@@ -47,7 +48,8 @@ const SPOC_SHAPE = {
 
 /** MOOC 那一套接口形状 */
 const MOOC_SHAPE = {
-  COURSES: '/spoc/course/mooc/getMyCourseList',   // ⚠️ 列表在 zjy2 上
+  COURSES: '/course/courseInfo/myCourse',
+  LEGACY_COURSES: '/spoc/course/mooc/getMyCourseList',
   DESIGN_LIST: '/course/courseDesign/getDesignList',
   CELL_LIST: '/course/courseDesign/getCellList',
   COMPLETED: '/course/studyRecord/completed/courseware',
@@ -78,7 +80,7 @@ export const DOMAIN_SPECS = {
     shape: 'mooc',
     origin: 'https://ai.icve.com.cn',
     baseUrl: env.ICVE_MOOC_BASE || 'https://ai.icve.com.cn/prod-api',
-    listBaseUrl: ZJY2,                                     // 课程列表在 zjy2
+    legacyListBaseUrl: ZJY2,
     passLoginUrl: 'https://ai.icve.com.cn/prod-api/auth/passLogin',
     passLoginFallback: 'https://mooc.icve.com.cn/prod-api/auth/passLogin',
     loginUrl: env.ICVE_MOOC_LOGIN_URL || 'https://mooc.icve.com.cn/#/loginPage',
@@ -86,7 +88,10 @@ export const DOMAIN_SPECS = {
     /** ai 域要额外三个头才认（见 ZjyDomain / StudyService.postJson） */
     aiBusiness: true,
     ep: { ...MOOC_SHAPE },
-    query: { COURSES: { pageNum: 1, pageSize: 9999, selectType: 0, courseType: 0 } },
+    query: {
+      COURSES: { queryType: 1, pageSize: 8 },
+      LEGACY_COURSES: { pageSize: 9999, selectType: 0, courseType: 0 },
+    },
   },
 
   resource: {
@@ -164,7 +169,7 @@ function pageNumber(node, ...fields) {
 }
 
 /** API 返回层级会因板块不同而变化；优先选非空课程数组，避免空外层覆盖有效内层数据。 */
-function findArray(root) {
+function findArray(root, { allowOmittedRows = false } = {}) {
   const visited = new Set();
   let empty = null;
   const visit = (node, depth = 0, parent = {}) => {
@@ -192,7 +197,27 @@ function findArray(root) {
     }
     return null;
   };
-  return visit(root) || empty || { rows: [], found: false };
+  const page = visit(root) || empty;
+  if (page) return page;
+
+  // 部分状态没有课程时会省略 rows 或返回 null。先查完内层数组，再以明确的成功码和零总数判空。
+  const successCodes = [0, '0', 200, '200'];
+  const success = successCodes.includes(root?.code) || (root?.code === undefined && root?.success === true);
+  if (allowOmittedRows && success) {
+    let zeroTotal = false;
+    for (const node of visited) {
+      if (node.total === 0 || node.total === '0') zeroTotal = true;
+      if ((node.code !== undefined && !successCodes.includes(node.code))
+        || (node.success !== undefined && node.success !== true)
+        || ARRAY_FIELDS.some((key) => node[key] != null)
+        || ['total', 'totalCount', 'totalRecords', 'recordsTotal'].some((key) => node[key] !== undefined && ![0, '0'].includes(node[key]))
+        || ['data', 'payload', 'result'].some((key) => node[key] != null && typeof node[key] !== 'object')) {
+        return { rows: [], found: false };
+      }
+    }
+    if (zeroTotal) return { rows: [], total: 0, found: true, omitted: true };
+  }
+  return { rows: [], found: false };
 }
 
 function pickArray(root) {
@@ -204,6 +229,32 @@ function courseFailure(err) {
   return err?.tokenExpired || err?.status === 401 || err?.status === 403
     ? { error, tokenExpired: true }
     : { error };
+}
+
+// 只跟踪登录、分板块换票和列表。raw 仅用于区分 HTTP 状态与平台业务码。
+async function observeRequest(event, fields, send, parse) {
+  const start = Date.now();
+  const info = { ...fields };
+  try {
+    const { status, data } = await send();
+    info.http = status;
+    if (data?.code != null) info.code = Number(data.code);
+    if (data == null) info.shape = 'null';
+    if (typeof data === 'string') info.shape = /^\s*</.test(data) ? 'html' : 'text';
+    const result = parse(data, info);
+    info.result = info.reason ? 'fail' : 'ok';
+    return result;
+  } catch (err) {
+    if (info.http == null) {
+      info.http = err?.status;
+      if (err?.body?.code != null) info.code = Number(err.body.code);
+    }
+    info.result = 'fail';
+    info.reason = diagnosticReason(err);
+    throw err;
+  } finally {
+    logDiagnostic(event, { ...info, ms: Date.now() - start });
+  }
 }
 
 const str = (node, ...fields) => {
@@ -301,7 +352,7 @@ export class IcveAdapter extends BaseAdapter {
       if (!known) continue;
       const origin = String(v).replace(/\/+$/, '');
       // 覆盖 baseUrl 时 passLogin 也要跟着走同一个源，否则登录会打到真实平台去
-      this.domains[k] = { ...known, baseUrl: v, listBaseUrl: v, passLoginUrl: `${origin}/auth/passLogin`, passLoginFallback: undefined };
+      this.domains[k] = { ...known, baseUrl: v, legacyListBaseUrl: undefined, passLoginUrl: `${origin}/auth/passLogin`, passLoginFallback: undefined };
     }
     // 端点路径覆盖（本地自测用）
     for (const [k, ep] of Object.entries(this.config.epOverrides || {})) {
@@ -333,6 +384,7 @@ export class IcveAdapter extends BaseAdapter {
 
   /** 某个板块的 Bearer */
   tokenOf(domain = this.primaryDomain) {
+    if (domain === 'mooc') return this.accessTokens.mooc || '';
     return this.accessTokens[domain] || this.accessTokens[this.primaryDomain] || '';
   }
 
@@ -371,16 +423,14 @@ export class IcveAdapter extends BaseAdapter {
     return this.clients.get(d);
   }
 
-  /** 列表接口可能挂在另一个域上（MOOC 就是） */
-  listClient(domain = this.primaryDomain) {
-    const cfg = this.domains[domain || this.primaryDomain];
-    if (!cfg?.listBaseUrl || cfg.listBaseUrl === cfg.baseUrl) return this.client(domain);
-    const key = `${domain}:list`;
+  /** 只有兼容旧列表时才访问职教云。 */
+  #legacyMoocClient() {
+    const key = 'mooc:legacy';
     if (!this.clients.has(key)) {
-      const token = this.tokenOf(domain);
+      const token = this.tokenOf('mooc');
       this.clients.set(key, new HttpClient({
-        baseUrl: cfg.listBaseUrl,
-        jar: CookieJar.fromJSON(this.account.session?.domains?.[domain]?.jar),
+        baseUrl: this.cfg('mooc').legacyListBaseUrl,
+        jar: CookieJar.fromJSON(this.account.session?.domains?.mooc?.jar),
         qps: Number(this.config.qps || 3),
         defaultHeaders: {
           ...(this.config.headers || {}),
@@ -462,7 +512,9 @@ export class IcveAdapter extends BaseAdapter {
     this.userName = name;
     let data;
     try {
-      data = await new HttpClient({ baseUrl: this.ssoBase, qps: 4 }).post(SSO_LOGIN, {
+      const sso = new HttpClient({ baseUrl: this.ssoBase, qps: 4 });
+      data = await observeRequest('sso', {}, () => sso.post(SSO_LOGIN, {
+        raw: true,
         headers: { origin: 'https://sso.icve.com.cn', referer: 'https://sso.icve.com.cn/' },
         body: {
           type: 1,
@@ -473,6 +525,10 @@ export class IcveAdapter extends BaseAdapter {
           sceneId,
           ...(deviceId ? { deviceId } : {}),
         },
+      }), (reply, info) => {
+        if (Number(reply?.code) !== 200) info.reason = diagnosticReason(reply);
+        else if (!reply?.data?.token && !reply?.token) info.reason = 'missing-session';
+        return reply;
       });
     } catch (err) {
       throw new Error(`登录请求失败：${err?.message || err}`);
@@ -543,8 +599,14 @@ export class IcveAdapter extends BaseAdapter {
     for (const url of urls) {
       try {
         const base = url.replace(/\/auth\/passLogin.*$/, '');
-        const data = await new HttpClient({ baseUrl: base, qps: 4 }).get('/auth/passLogin', {
-          query: { token: this.loginToken },
+        const client = new HttpClient({ baseUrl: base, qps: 4 });
+        const source = url === cfg.passLoginUrl ? 'primary' : 'alternate';
+        const data = await observeRequest('exchange', { domain, source }, () => client.get('/auth/passLogin', {
+          query: { token: this.loginToken }, raw: true,
+        }), (reply, info) => {
+          if (Number(reply?.code ?? 200) !== 200) info.reason = diagnosticReason(reply);
+          else if (!reply?.data?.access_token) info.reason = 'missing-session';
+          return reply;
         });
         const access = str(data?.data || {}, 'access_token');
         if (Number(data?.code ?? 200) === 200 && access) {
@@ -641,7 +703,7 @@ export class IcveAdapter extends BaseAdapter {
       str(item, 'className', 'classTitle', 'openClassName', 'teachClassName', 'courseClassName') ||
       str(item.classInfo || {}, 'className', 'name') || '';
     const teacher =
-      str(item, 'presidingTeacher', 'teacherName', 'teacher', 'teacherNames', 'author') ||
+      str(item, 'presidingTeacher', 'teacherName', 'displayName', 'teacher', 'teacherNames', 'author') ||
       str(item.teacherInfo || {}, 'teacherName', 'name') || '';
     const percent = Math.max(0, Math.min(100, num(item, 0, 'studySpeed', 'progress', 'studyProgress', 'learnProgress', 'finishedRate')));
     return {
@@ -663,15 +725,62 @@ export class IcveAdapter extends BaseAdapter {
 
   async listCourses({ domain = null } = {}) {
     const d = domain || this.primaryDomain;
+    try {
+      const rows = await this.#listCourses(d);
+      logDiagnostic('list', { domain: d, result: rows.length ? 'ok' : 'empty', count: rows.length });
+      return rows;
+    } catch (err) {
+      logDiagnostic('list', { domain: d, result: 'fail', reason: this.tokenOf(d) ? diagnosticReason(err) : 'missing-session' });
+      throw err;
+    }
+  }
+
+  async #listCourses(d) {
     const cfg = this.cfg(d);
     if (!cfg.ep.COURSES) throw new Error(`${cfg.label} 的课程列表路径还没校准`);
     const query = cfg.query?.COURSES || { pageSize: 100 };
-    let client = this.listClient(d);
-    let endpoint = cfg.ep.COURSES;
-    const read = async (pageNum) => {
-      const data = await client.get(endpoint, { query: { ...query, pageNum } });
+    if (d !== 'mooc') return this.#coursePages(d, this.client(d), cfg.ep.COURSES, query);
+
+    if (!this.accessTokens.mooc) {
+      const err = new Error('MOOC 学院登录未成功，请重新登录');
+      err.tokenExpired = true;
+      throw err;
+    }
+
+    // 学院「我的课程」将校外公开课分成进行中、未开始、已结束三个列表。
+    // 全部类型不传 courseType。校内私有课属于职教云，单独在 SPOC 中读取。
+    const combined = new Map();
+    const legacy = cfg.legacyListBaseUrl === this.cfg('spoc').baseUrl && cfg.ep.LEGACY_COURSES;
+    for (const queryStatus of [1, 2, 3]) {
+      try {
+        const rows = await this.#coursePages(d, this.client(d), cfg.ep.COURSES, { ...query, queryStatus });
+        for (const row of rows) {
+          const key = JSON.stringify([row.courseInfoId, row.courseId, row.classId]);
+          if (!combined.has(key)) combined.set(key, { ...row, queryStatus });
+        }
+      } catch (err) {
+        if (legacy && queryStatus === 1 && err.firstPage && [404, 405, 410].includes(err.status)) break;
+        throw err;
+      }
+    }
+    if (combined.size || !legacy) return [...combined.values()];
+    return this.#coursePages(d, this.#legacyMoocClient(), legacy, cfg.query.LEGACY_COURSES);
+  }
+
+  async #coursePages(d, client, endpoint, query) {
+    const cfg = this.cfg(d);
+    const parse = (data, info) => {
       this.#assertOk(data, `${cfg.label} 课程列表`);
-      const page = findArray(data);
+      if (d === 'mooc' && data.code != null && ![0, 200].includes(Number(data.code))) {
+        const err = new Error(`MOOC 学院课程列表返回异常状态 ${Number(data.code)}`);
+        if (Number(data.code) === 1) err.tokenExpired = true;
+        throw err;
+      }
+      const page = findArray(data, { allowOmittedRows: true });
+      info.total = page.total ?? pageNumber(data, 'total', 'totalCount');
+      if (page.found) info.rows = page.rows.length;
+      info.shape ||= !page.found ? 'other' : data.rows === page.rows ? 'rows'
+        : page.omitted ? 'omitted' : 'nested';
       if (!page.found) {
         const err = new Error(`${cfg.label} 课程列表：响应中没有可识别的课程数组`);
         err.invalidList = true;
@@ -679,15 +788,24 @@ export class IcveAdapter extends BaseAdapter {
       }
       return page;
     };
+    const read = (page) => {
+      const source = endpoint === cfg.ep.LEGACY_COURSES
+        ? (client === this.clients.get('spoc') ? 'legacy-spoc' : 'legacy')
+        : endpoint === cfg.ep.COURSES_NEW ? 'alternate' : 'primary';
+      const fields = { domain: d, source, status: query.queryStatus, page, size: query.pageSize };
+      return observeRequest('page', fields,
+        () => client.get(endpoint, { query: { ...query, pageNum: page }, raw: true }), parse);
+    };
 
     // 只在第一页选接口和会话。后续页固定使用同一来源，避免把两套列表拼在一起。
     const spocFallback = d === 'spoc' && endpoint === SPOC_SHAPE.COURSES && cfg.ep.COURSES_NEW;
-    const moocFallback = d === 'mooc' && cfg.listBaseUrl === this.cfg('spoc').baseUrl
+    const moocFallback = d === 'mooc' && endpoint === cfg.ep.LEGACY_COURSES
       && this.accessTokens.spoc && this.accessTokens.spoc !== this.tokenOf(d);
     let first;
     try {
       first = await read(1);
     } catch (err) {
+      err.firstPage = true;
       const moved = err.invalidList || [404, 405, 410].includes(err.status);
       if (!(spocFallback && moved) && !(moocFallback && err.status === 401)) throw err;
     }
@@ -1167,7 +1285,7 @@ export class IcveAdapter extends BaseAdapter {
     for (const d of targets) {
       let list;
       try {
-        if (!this.tokenOf(d)) throw new Error('没有 access_token（该板块没有通过 passLogin）');
+        if (!this.tokenOf(d) && d !== 'mooc') throw new Error('该板块登录未成功，请重新登录');
         list = await this.listCourses({ domain: d });
         out[d] = { ok: true, courses: list.length, label: this.cfg(d).label };
         if (!this.logins[d]) this.logins[d] = { uid: this.uid, at: Date.now(), via: 'token' };

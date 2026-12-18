@@ -59,7 +59,7 @@ App 不猜滑块轨迹、不做图像识别、也不缓存验证结果。
 |---|---|---|
 | SSO | `sso.icve.com.cn` | 账号密码登录 + 用户资料 |
 | SPOC | `zjy2.icve.com.cn` | 职教云课堂 |
-| MOOC | `ai.icve.com.cn` | 课件/上报；**课程列表反而在 zjy2** |
+| MOOC | `ai.icve.com.cn` | 通过学院会话分三种状态读取「我的课程」，兼容旧版职教云列表 |
 | 资源库 | `zyk.icve.com.cn` | |
 
 接口清单见 [`DOMAINS.md`](DOMAINS.md)。数字教材（`szjc`）不在体系内（平台没开 passLogin），已移除，理由见同一篇。

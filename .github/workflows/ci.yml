@@ -31,9 +31,9 @@ jobs:
     name: 出 APK
     runs-on: ubuntu-latest
     env:
-      APP_ID: cn.kosaki.elbowstudy${{ github.ref_name == 'codex/course-library-050' && '.preview' || '' }}
-      VERSION_CODE: '50'
-      VERSION_NAME: '0.5.0'
+      APP_ID: cn.kosaki.elbowstudy${{ github.ref_name == 'codex/course-library-050' && '.preview051' || '' }}
+      VERSION_CODE: '51'
+      VERSION_NAME: '0.5.1'
     steps:
       - uses: actions/checkout@v4
 

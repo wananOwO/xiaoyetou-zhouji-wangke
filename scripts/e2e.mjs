@@ -137,6 +137,17 @@ try {
 
   // 在任何手动同步之前预览，确保登录时取得的已选课程就能直接使用。
   const moocDb = platform.db.icve.mooc;
+  const checkMoocSync = (stage, courses, from = 0) => {
+    // mock 仅记录令牌属于 MOOC 且参数匹配学院「全部」的请求，不保存令牌本身。
+    const statuses = platform.db.callLog.slice(from)
+      .filter((r) => r.domain === 'mooc' && r.route === '/course/courseInfo/myCourse' && r.pageNum === 1)
+      .map((r) => r.status).sort();
+    check(`${stage}使用学院令牌查询在学、未开始、已结束`, statuses.join(',') === '1,2,3', statuses.join('/'));
+    const ids = (courses || []).map((c) => c.courseId).sort();
+    check(`${stage}合并去重后保留两门 MOOC`, ids.join(',') === 'M5001,M5002', ids.join('/'));
+  };
+  const initial = await api('GET', `/api/accounts/${accountId}/courses`);
+  checkMoocSync('登录首屏', initial.body.byDomain?.mooc);
   const previewPath = `/api/accounts/${accountId}/lessons?domain=mooc&courseId=M5001`;
   const preview = await api('GET', previewPath);
   const lessons = preview.body.lessons || [];
@@ -174,7 +185,11 @@ try {
   );
   /* ---------------------------------------------------------------- 同步 */
   console.log('\n=== 3. 同步课程 ===');
+  // 此时英语课只在已结束中出现，检查手动同步是否仍能找到。
+  moocDb.courses.find((c) => c.data.courseId === 'M5001').queryStatuses = [3];
+  const beforeManual = platform.db.callLog.length;
   const sync = await api('POST', `/api/accounts/${accountId}/sync`);
+  checkMoocSync('手动同步', sync.body.byDomain?.mooc?.list, beforeManual);
   check('三个板块都有课程', Object.keys(sync.body.byDomain || {}).length === 3, `共 ${sync.body.count} 门`);
   for (const [d, v] of Object.entries(sync.body.byDomain || {})) {
     check(`  ${d}`, (v.list || []).length > 0, `${v.list.length} 门 · ${v.progressKind}`);

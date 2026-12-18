@@ -17,6 +17,7 @@ const DEST = path.join(root, 'web', 'core');
 /** 需要进 App 的文件（相对 engine/）。 */
 const FILES = [
   'bus.mjs',
+  'diagnostics.mjs',
   'http.mjs',
   'queue.mjs',
   'store.mjs',

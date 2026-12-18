@@ -11,6 +11,8 @@ const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
 const savedFetch = globalThis.fetch;
 const reads = [];
 const domains = ['spoc', 'mooc', 'resource'];
+const expectedReads = (name) => ['mooc/1', 'mooc/2', 'mooc/3', 'resource', 'spoc'].map((key) => `${name}/${key}`);
+let issueMoocSession = true;
 const enrollments = {
   alice: { spoc: ['S1'], mooc: ['M1'], resource: ['R1'] },
   bob: { spoc: ['B1'], mooc: ['B2'], resource: [] },
@@ -29,19 +31,35 @@ async function mockFetch(input, init) {
   if (path === 'auth/passLogin' || path === 'user/userInfo') {
     const name = url.searchParams.get('token')?.replace(/^login-/, '');
     assert.ok(enrollments[name]);
+    if (path === 'auth/passLogin' && domain === 'mooc' && !issueMoocSession) {
+      return response({ code: 401, msg: '学院登录过期' });
+    }
     const data = path === 'auth/passLogin'
       ? { access_token: `${name}-${domain}` }
       : { nickName: name, userName: name, userId: name };
     return response({ code: 200, data });
   }
   assert.equal(init.method, 'GET');
-  assert.match(path, /\/(?:myCourseList(?:New)?|getMyCourseList)$/);
   const [name, scope] = init.headers.authorization.replace(/^Bearer /, '').split('-');
   assert.equal(scope, domain);
-  reads.push(`${name}/${domain}`);
+  const status = url.searchParams.get('queryStatus');
+  if (domain === 'mooc') {
+    assert.equal(path, 'course/courseInfo/myCourse');
+    assert.ok(['1', '2', '3'].includes(status));
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      queryType: '1', queryStatus: status, pageNum: '1', pageSize: '8',
+    });
+    reads.push(`${name}/${domain}/${status}`);
+  } else {
+    assert.match(path, /\/myCourseList(?:New)?$/);
+    reads.push(`${name}/${domain}`);
+  }
   const data = enrollments[name][domain];
   if (!Array.isArray(data)) return response(data);
-  const rows = data.map((id) => ({ courseId: id, courseInfoId: `i-${id}`, classId: `c-${id}`, courseName: id }));
+  // 只有第三个状态有课程，前两次成功的空列表不能触发旧路径或提前清掉缓存。
+  const rows = domain === 'mooc'
+    ? (status === '3' ? data : []).map((id) => ({ courseId: id, id: `i-${id}`, classId: `c-${id}`, courseName: id, displayName: '周老师' }))
+    : data.map((id) => ({ courseId: id, courseInfoId: `i-${id}`, classId: `c-${id}`, courseName: id }));
   return response({ code: 200, rows, total: rows.length });
 }
 
@@ -59,13 +77,16 @@ try {
 
   const credentials = { username: 'alice', password: 'example', captchaVerifyParam: 'mock' };
   const alice = (await request('POST', '/api/login/password', credentials)).account.id;
-  assert.deepEqual(ids(await courses(alice)), ['M1', 'R1', 'S1']);
-  assert.deepEqual(reads.splice(0).sort(), ['alice/mooc', 'alice/resource', 'alice/spoc']);
+  const first = await courses(alice);
+  assert.deepEqual(ids(first), ['M1', 'R1', 'S1']);
+  assert.equal(first.find((c) => c.domain === 'mooc').courseInfoId, 'i-M1');
+  assert.equal(first.find((c) => c.domain === 'mooc').teacher, '周老师');
+  assert.deepEqual(reads.splice(0).sort(), expectedReads('alice'));
 
   const bob = (await request('POST', '/api/login/token', { token: 'login-bob' })).account.id;
   assert.notEqual(bob, alice);
   assert.deepEqual(ids(await courses(bob)), ['B1', 'B2']);
-  assert.deepEqual(reads.splice(0).sort(), ['bob/mooc', 'bob/resource', 'bob/spoc']);
+  assert.deepEqual(reads.splice(0).sort(), expectedReads('bob'));
 
   const sync = () => request('POST', `/api/accounts/${alice}/sync`);
   enrollments.alice = { spoc: ['S2', 'S3'], mooc: ['M2'], resource: ['R2'] };
@@ -74,6 +95,7 @@ try {
   assert.equal(complete.count, 4);
   assert.deepEqual(complete.errors, []);
   assert.deepEqual(ids(await courses(alice)), ['M2', 'R2', 'S2', 'S3']);
+  assert.deepEqual(reads.splice(0).sort(), expectedReads('alice'));
 
   // 同一次同步中，正常列表替换旧课，失败板块保留旧课，明确返回空数组的板块清空。
   const failed = { code: 500, msg: '暂时不可用' };
@@ -109,6 +131,18 @@ try {
   assert.equal(signed.account.id, alice);
   assert.equal(signed.sync.retained, 1);
   assert.deepEqual(ids(await courses(alice, reloaded.handleLocal)), ['M2', 'S5']);
+
+  // 只有学院交换会话失败时，主域仍可登录，但不能拿主域会话把学院缓存清空。
+  issueMoocSession = false;
+  enrollments.alice.mooc = [];
+  reads.length = 0;
+  const missing = await request('POST', '/api/login/password', credentials, reloaded.handleLocal);
+  assert.equal(missing.probe.mooc.tokenExpired, true);
+  assert.equal(missing.sync.retained, 1);
+  assert.deepEqual(ids(await courses(alice, reloaded.handleLocal)), ['M2', 'S5']);
+  assert.deepEqual(reads.splice(0).sort(), ['alice/resource', 'alice/spoc']);
+  issueMoocSession = true;
+
   // 较早发出的同步请求晚于重新登录返回，不应把新凭证和课程换回旧数据。
   let release, reached;
   const blocked = new Promise((resolve) => { release = resolve; });
@@ -125,7 +159,10 @@ try {
   const oldSync = reloaded.localRequest(`/api/accounts/${alice}/sync`, { method: 'POST' });
   await waiting;
   enrollments.alice = { spoc: ['S6'], mooc: [], resource: [] };
-  await request('POST', '/api/login/password', credentials, reloaded.handleLocal);
+  reads.length = 0;
+  const empty = await request('POST', '/api/login/password', credentials, reloaded.handleLocal);
+  assert.deepEqual(empty.sync.errors, []);
+  assert.deepEqual(reads.splice(0).sort(), expectedReads('alice'));
   release();
   assert.equal((await oldSync).status, 409);
   assert.deepEqual(ids(await courses(alice, reloaded.handleLocal)), ['S6']);
