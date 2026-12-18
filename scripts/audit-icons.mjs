@@ -13,7 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = fs.readFileSync(path.join(ROOT, 'web/index.html'), 'utf8');
@@ -113,38 +113,16 @@ function toImg(svg) {
 </script></body></html>`;
 
 const tmpHtml = path.join(ROOT, '.icon-audit.html');
-const tmpDom = path.join(ROOT, '.icon-audit.dom');
 fs.writeFileSync(tmpHtml, page, 'utf8');
-
-/**
- * 渲染：Edge 是 GUI 程序，直接 spawn 抓不到 stdout，只有 cmd 重定向能拿到 DOM。
- * 而 execFileSync('cmd', ['/c', 长串]) 会把引号转义坏，所以写成 .cmd 批处理再执行。
- */
-const batFile = path.join(ROOT, '.icon-audit.cmd');
 let dom = '';
-if (process.platform === 'win32') {
-  fs.writeFileSync(
-    batFile,
-    `@"${browser}" --headless=old --disable-gpu --no-sandbox --virtual-time-budget=15000 --dump-dom "file:///${tmpHtml.replace(/\\/g, '/')}" > "${tmpDom}" 2>nul\r\n`,
-    'utf8',
-  );
-  try {
-    execFileSync('cmd.exe', ['/c', batFile], { stdio: 'ignore' });
-  } catch {
-    /* 退出码非 0 也读文件 */
-  }
-  if (fs.existsSync(tmpDom)) dom = fs.readFileSync(tmpDom, 'utf8');
-  fs.rmSync(batFile, { force: true });
-} else {
-  try {
-    dom = execFileSync(
-      browser,
-      ['--headless=old', '--disable-gpu', '--no-sandbox', '--virtual-time-budget=15000', '--dump-dom', `file://${tmpHtml}`],
-      { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-  } catch (err) {
-    dom = (err && err.stdout) || '';
-  }
+try {
+  const args = ['--headless', '--disable-gpu', '--virtual-time-budget=15000', '--dump-dom', pathToFileURL(tmpHtml).href];
+  if (process.platform === 'linux' && process.getuid() === 0) args.unshift('--no-sandbox');
+  dom = execFileSync(browser, args, {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 45000,
+  });
+} catch (err) {
+  dom = err.stdout || '';
 }
 
 const raw = /<pre id="out">([\s\S]*?)<\/pre>/.exec(dom)?.[1]
@@ -207,7 +185,7 @@ if (showArt) {
 }
 
 fs.rmSync(tmpHtml, { force: true });
-fs.rmSync(tmpDom, { force: true });
+
 
 if (problems.length) {
   console.log('\u001b[31m✗ 发现' + problems.length + '个问题：\u001b[0m');

@@ -2,11 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
-<meta name="theme-color" content="#101b2c" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="小野寺肘击网课" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#f3f7fd" />
 <title>小野寺肘击网课</title>
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" href="/assets/kosaki-icon.png" />
@@ -14,166 +11,116 @@
 <link rel="stylesheet" href="/aurora.css" />
 </head>
 <body>
-<div class="scene-bg" aria-hidden="true"><div class="scene-glow"></div><div class="scene-orb orb-a"></div><div class="scene-orb orb-b"></div></div>
-<div class="grain" aria-hidden="true"></div>
-
-<svg class="symbol-bank" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="i-spark" viewBox="0 0 24 24"><g transform="translate(3.2 3.2) scale(.73)"><path d="m12 2 1.45 6.55L20 10l-6.55 1.45L12 18l-1.45-6.55L4 10l6.55-1.45L12 2Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></g></symbol>
-  <symbol id="i-login" viewBox="0 0 24 24"><g transform="translate(.78 3) scale(.75)"><path d="M13 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="m10 16 4-4-4-4M14 12H3"/></g></symbol>
-  <symbol id="i-book" viewBox="0 0 24 24"><g transform="translate(3 3) scale(.75)"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 6v14.5A2.5 2.5 0 0 1 6.5 18H20M8 7h8M8 10h6"/></g></symbol>
-  <symbol id="i-grid" viewBox="0 0 24 24"><g transform="translate(3.6 3.6) scale(.7)"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></g></symbol>
-  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
-  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.2-6 4.1 12 2.4-6H21"/></symbol>
-  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 7h15l-3-3m4 13H5l3 3"/><path d="M19 7v3M5 17v-3"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 1M4 17l2-1a7 7 0 0 0 12.4-3"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></symbol>
-  <symbol id="i-erase" viewBox="0 0 24 24"><g transform="translate(1.92 1.92) scale(.84)"><path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5"/></g></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
-  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="6.7"/><path d="m16 16 4.5 4.5"/></symbol>
-  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><g transform="translate(2.64 2.64) scale(.78)"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.1A8.5 8.5 0 0 1 9.9 3.5 8.5 8.5 0 1 0 20.5 14.1Z"/></symbol>
+<svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M3.6 10.6 20.5 4l-6.2 16-3.4-7.2-7.3-2.2Zm7.3 2.2 9.6-8.8"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.7 19.7c0-3.1 3.4-5.1 7.3-5.1s7.3 2 7.3 5.1"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V8a4 4 0 1 1 8 0v2m-4 4v2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3.4 12q8.6-12.5 17.2 0-8.6 12.5-17.2 0Z"/><circle cx="12" cy="12" r="2.7"/></symbol>
+  <symbol id="i-hidden" viewBox="0 0 24 24"><g transform="translate(0 -1.4)"><path d="M3.5 10q8.5 10 17 0M12 15v3m-5-4-2 2m12-2 2 2"/></g></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3.6 7 2.7v5q0 5-7 9.1-7-4.1-7-9.1v-5Z M9 11.5l2.1 2.2 4-4.1"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><g transform="translate(.6 .6) scale(.95)"><path d="M4 5v14M8 5v14M12 7l4-1 4 12-4 1z"/><path d="m14 13 4-1"/></g></symbol>
+  <symbol id="i-task" viewBox="0 0 24 24"><g transform="translate(.72 .72) scale(.94)"><rect x="5.2" y="4.5" width="13.6" height="15.2" rx="3.2"/><path d="m9 10 1.8 1.8 4.2-4M9 16h6"/></g></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 8h2m6 0h8M4 16h8m6 0h2"/><circle cx="9" cy="8" r="3"/><circle cx="15" cy="16" r="3"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4.3 10a8 8 0 0 1 13.5-3.5l2.4 2.7m0-5.1v5.1h-5M19.7 14a8 8 0 0 1-13.5 3.5l-2.4-2.7m0 5.1v-5.1h5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 24 24"><path d="m7 8 1 11h8l1-11M4.5 8h15M10 5h4M12 11v5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6.5 5.8a1.2 1.2 0 0 1 1.8-1l11 6.2q1.5 1 0 2l-11 6.2a1.2 1.2 0 0 1-1.8-1Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13m7-13v13" stroke-width="2.6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="3.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6.5"/><path d="m15.7 15.7 4.3 4.3"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 3.5v1.3m0 14.4v1.3M3.5 12h1.3m14.4 0h1.3M6 6l1 1m10 10 1 1M6 18l1-1M17 7l1-1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.7 14.2A8 8 0 0 1 9.8 4.3a8 8 0 1 0 9.9 9.9Z"/><path d="M16.5 5v4m-2-2h4"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><g transform="translate(.6 .6) scale(.95)"><path d="M4 15v-3a8 8 0 1 1 16 0v3"/><rect x="4" y="12" width="4.5" height="7" rx="2"/><rect x="15.5" y="12" width="4.5" height="7" rx="2"/></g></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><g transform="translate(.6 .6) scale(.95)"><path d="M4 6q4-1.7 8 1 4-2.7 8-1v12q-4-1.7-8 1-4-2.7-8-1Zm8 1v12"/></g></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5Q13 11 20.5 12 13 13 12 20.5 11 13 3.5 12 11 11 12 3.5Z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M12 16v3m-4 0h8"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19 14 10M7 17C1 7 14 6 19 5c0 6 0 17-12 12Z"/></symbol>
 </svg>
-
 <section id="loginPage" class="login">
-  <div class="login-inner">
-    <div class="login-visual">
-      <div class="login-visual-top">
-        <a class="brand-lockup" href="#loginPage" aria-label="小野寺肘击网课">
-          <img src="/assets/kosaki-icon.png" alt="小野寺小咲头像" />
-          <span><b>KOSAKI / STUDY</b><small>FOCUS · FLOW · FINISH</small></span>
-        </a>
-        <button id="themeToggleLogin" class="theme-toggle" type="button" aria-label="切换主题">
-          <svg class="ico theme-icon"><use href="#i-sun"/></svg><span class="theme-label">夜间</span>
-        </button>
-      </div>
-      <div class="login-visual-copy">
-        <span class="eyebrow"><svg class="ico ico-sm"><use href="#i-spark"/></svg> YOUR STUDY SPACE</span>
-        <h1>让每一段<br /><em>进度，都有回声。</em></h1>
-        <p>课程、进度与任务状态，<br />在一个清爽的空间里自然流动。</p>
-      </div>
-      <div class="visual-caption"><span>小野寺小咲</span><span>01 — AURORA EDITION</span></div>
-    </div>
-
-    <div class="login-panel">
-      <div class="login-panel-top"><span class="eyebrow">WELCOME BACK</span><span class="login-secure"><i></i> 官方验证保护</span></div>
-      <div class="login-heading">
-        <span class="login-mark"><svg class="ico"><use href="#i-spark"/></svg></span>
-        <h2>进入你的学习空间</h2>
-        <p>使用智慧职教账号继续</p>
-      </div>
-      <div class="login-card">
-        <div class="field">
-          <label for="username">账号 / 学号</label>
-          <input id="username" type="text" inputmode="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="请输入智慧职教账号" />
-        </div>
-        <div class="field">
-          <label for="password">密码</label>
-          <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" />
-        </div>
-        <button id="loginBtn" class="btn btn-primary btn-block btn-lg">
-          <span id="loginText">登录并继续</span><svg class="ico ico-sm"><use href="#i-login"/></svg>
-        </button>
-        <p id="loginMsg" class="login-msg"></p>
-      </div>
-      <ul class="steps">
-        <li><span class="step-n">01</span><span><b>输入账号密码</b><small>仅在本机使用</small></span></li>
-        <li><span class="step-n">02</span><span><b>完成官方滑块</b><small>验证由你亲自完成</small></span></li>
-        <li><span class="step-n">03</span><span><b>进入课程空间</b><small>同步你的课程列表</small></span></li>
-      </ul>
-      <div class="login-foot"><span>本地存储 · 无服务端</span><span>小野寺肘击网课</span></div>
-    </div>
+  <div class="scene">
+    <div class="signature"><svg class="ico"><use href="#i-plane"/></svg>Kosaki</div>
+    <button id="themeToggleLogin" class="circle theme" type="button" aria-label="切换主题"><svg class="ico"><use href="#i-moon"/></svg></button>
+  </div>
+  <div class="login-sheet">
+    <form id="loginForm" class="login-form">
+      <h1>欢迎回来<svg class="ico spark"><use href="#i-star"/></svg></h1>
+      <p class="intro">使用智慧职教账号登录小野寺肘击网课</p>
+      <label class="field"><svg class="ico"><use href="#i-user"/></svg><input id="username" type="text" aria-label="账号或学号" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="账号或学号" /></label>
+      <div class="field"><svg class="ico"><use href="#i-lock"/></svg><input id="password" type="password" aria-label="密码" autocomplete="current-password" placeholder="请输入密码" /><button type="button" id="reveal" aria-label="显示密码"><svg class="ico"><use href="#i-hidden"/></svg></button></div>
+      <button id="loginBtn" class="primary login-button" type="submit"><span id="loginText">登录</span><svg class="ico"><use href="#i-plane"/></svg></button>
+      <p id="loginMsg" class="login-msg" role="status"></p>
+      <p class="verify-tip"><svg class="ico"><use href="#i-shield"/></svg>登录时请完成官方滑块验证</p>
+    </form>
   </div>
 </section>
 
 <section id="appPage" class="app hide">
-  <header class="hdr">
-    <div class="hdr-main">
-      <a class="app-brand" href="#appPage">
-        <img src="/assets/kosaki-icon.png" alt="" />
-        <span><b>KOSAKI</b><small>STUDY DESK</small></span>
-      </a>
-      <div class="hdr-context"><span class="eyebrow">YOUR LEARNING SPACE</span><h2>学习总览</h2><div class="hdr-sub" id="accountLine">未登录</div></div>
-    </div>
-    <div class="hdr-actions">
-      <span class="ver num" id="appVersion"></span>
-      <button id="themeToggle" class="theme-toggle" type="button" aria-label="切换主题"><svg class="ico theme-icon"><use href="#i-sun"/></svg><span class="theme-label">夜间</span></button>
-      <button id="switchAccount" class="btn btn-icon" title="切换账号" aria-label="切换账号"><svg class="ico"><use href="#i-swap"/></svg></button>
-    </div>
+  <header class="profile">
+    <img src="/assets/kosaki-icon.png" alt="" width="42" height="42" />
+    <div class="identity"><strong id="accountLine"></strong><small id="schoolLine"></small></div>
+    <button id="themeToggle" class="circle theme" aria-label="切换主题"><svg class="ico"><use href="#i-moon"/></svg></button>
   </header>
-
-  <main class="content">
-    <section class="welcome-card">
-      <div class="welcome-copy"><span class="eyebrow"><svg class="ico ico-sm"><use href="#i-spark"/></svg> YOUR DESK, YOUR PACE</span><h1>把注意力<br /><em>留给重要的事。</em></h1><p>所有课程与进度，都在这里清晰可见。</p></div>
-      <div class="welcome-art"><img src="/assets/kosaki-icon.png" alt="小野寺小咲" /><span class="art-orbit orbit-one"></span><span class="art-orbit orbit-two"></span></div>
-      <div class="welcome-ribbon"><span>STUDY JOURNAL</span><b>今日 · 持续前行</b></div>
-    </section>
-
-    <section class="overview-grid" aria-label="学习概览">
-      <article class="metric-card"><span class="metric-icon"><svg class="ico"><use href="#i-book"/></svg></span><div><small>已同步课程</small><strong id="courseCount" class="num">0</strong></div><span class="metric-note">门课程</span></article>
-      <article class="metric-card"><span class="metric-icon"><svg class="ico"><use href="#i-grid"/></svg></span><div><small>待处理</small><strong id="todoCount" class="num">0</strong></div><span class="metric-note">未完成</span></article>
-      <article class="metric-card"><span class="metric-icon"><svg class="ico"><use href="#i-pulse"/></svg></span><div><small>整体进度</small><strong id="overallProgress" class="num">0%</strong></div><span class="metric-note">当前课程</span></article>
-    </section>
-
-    <div id="taskCard" class="task hide">
-      <div class="task-top"><span class="task-state"><i id="taskDot" class="dot blink"></i><span id="taskState">进行中</span></span><span class="task-pct num" id="taskPct">0%</span></div>
-      <div class="bar"><i id="taskBar" style="width:0%"></i></div>
-      <div class="task-cur" id="taskCur">准备中…</div>
-      <div class="task-btns">
-        <button id="pauseBtn" class="btn btn-outline btn-sm"><svg class="ico ico-sm"><use href="#i-pause"/></svg><span id="pauseText">暂停</span></button>
-        <button id="stopBtn" class="btn btn-quiet btn-sm"><svg class="ico ico-sm"><use href="#i-stop"/></svg><span>停止</span></button>
+  <main>
+    <section id="coursesPage" class="page">
+      <div class="panorama">
+        <div>平均学习进度</div>
+        <strong class="num"><span id="overallProgress">0</span><small>%</small></strong>
+        <div class="summary">共 <b id="courseCount">0</b> 门课<span></span><b id="todoCount">0</b> 门待完成</div>
       </div>
-    </div>
-
-    <div class="workspace-grid">
-      <details class="card course-card" id="coursesCard">
-        <summary class="card-hd">
-          <span class="section-mark"><svg class="ico"><use href="#i-book"/></svg></span>
-          <span class="card-heading"><h3>我的课程</h3><small id="coursesStat">未同步</small></span>
-          <button id="syncBtn" class="btn btn-sync btn-sm"><svg class="ico ico-sm"><use href="#i-refresh"/></svg><span id="syncText">同步</span></button>
-          <svg class="ico ico-sm chev"><use href="#i-chev"/></svg>
-        </summary>
-        <div class="course-tools">
-          <div class="search"><svg class="ico ico-sm"><use href="#i-search"/></svg><input id="courseSearch" type="search" placeholder="搜索课程或老师" autocomplete="off" /></div>
-          <div class="pick-actions"><button id="pickIncomplete" class="btn btn-quiet btn-sm">选未完成</button><button id="pickClear" class="btn btn-quiet btn-sm">清空</button></div>
-        </div>
-        <div id="domainFilter"></div>
-        <div id="courseList" class="courses"></div>
-      </details>
-
-      <aside class="side-stack">
-        <details class="card params" id="paramsCard">
-          <summary class="card-hd">
-            <span class="section-mark"><svg class="ico"><use href="#i-sliders"/></svg></span>
-            <span class="card-heading"><h3>运行偏好</h3><small id="paramsHint">默认即可</small></span>
-            <svg class="ico ico-sm chev"><use href="#i-chev"/></svg>
-          </summary>
-          <div class="card-bd">
-            <div class="opt"><div class="opt-lb"><span>每批间隔</span><b class="num" id="tickVal">300 秒</b></div><input id="tickSeconds" type="range" min="15" max="900" step="15" value="300" /></div>
-            <div class="opt"><div class="opt-lb"><span>节奏倍率</span><b class="num" id="speedVal">3x</b></div><input id="speed" type="range" min="1" max="10" step="0.5" value="3" /></div>
-            <label class="switch"><input id="onlyIncomplete" type="checkbox" checked /><span>只处理未完成课件</span></label>
-            <label class="switch"><input id="autoDiscuss" type="checkbox" /><span>自动发送讨论</span></label>
-            <div id="discussBox" class="sub hide"><div class="opt-lb"><span>讨论内容</span><b class="soft">每个话题使用同一句</b></div><textarea id="discussText" rows="2">这个章节的内容讲得比较清楚，重点已经记到笔记里了。</textarea></div>
-          </div>
-        </details>
-
-        <section class="card activity-card">
-          <div class="card-hd"><span class="section-mark"><svg class="ico"><use href="#i-pulse"/></svg></span><span class="card-heading"><h3>活动记录</h3><small>实时状态与同步结果</small></span><button id="clearLog" class="btn btn-quiet btn-sm" aria-label="清空记录"><svg class="ico ico-sm"><use href="#i-erase"/></svg><span>清屏</span></button></div>
-          <pre id="log" class="log"></pre>
-        </section>
-      </aside>
-    </div>
+      <div class="title-row"><h1>我的课程</h1><button id="syncBtn" class="sync"><svg class="ico"><use href="#i-sync"/></svg><span id="syncText">同步课程</span></button></div>
+      <div id="syncStatus" role="status" class="notice hide"></div>
+      <div class="tools"><label class="field search"><svg class="ico"><use href="#i-search"/></svg><input id="courseSearch" type="search" aria-label="搜索课程、教师或班级" placeholder="搜索课程、教师或班级" autocomplete="off" /></label><button id="pickIncomplete">选未完成</button></div>
+      <div id="domainFilter" aria-label="课程来源"></div>
+      <div id="courseList" class="courses"></div>
+      <div id="selection" class="selection hide">
+        <button id="pickClear" aria-label="取消选择"><svg class="ico"><use href="#i-close"/></svg></button>
+        <span id="pickedInfo" role="status"></span>
+        <button id="brushBtn" class="primary"><svg class="ico"><use href="#i-play"/></svg>开始任务</button>
+      </div>
+    </section>
+    <section id="tasksPage" class="page hide">
+      <h1>学习任务</h1>
+      <div id="taskEmpty" class="empty surface"><svg class="ico"><use href="#i-task"/></svg><h2>还没有任务</h2><p>在课程页勾选课程后即可开始</p><button class="primary" data-go="courses">选择课程</button></div>
+      <article id="taskCard" class="surface hide">
+        <div class="task-top"><span id="taskState"></span><strong id="taskPct" class="num"></strong></div>
+        <div class="bar"><i id="taskBar"></i></div>
+        <p id="taskCur"></p>
+        <div class="task-buttons"><button id="pauseBtn" class="primary"><svg class="ico"><use href="#i-pause"/></svg><span id="pauseText">暂停</span></button><button id="stopBtn"><svg class="ico"><use href="#i-stop"/></svg>停止</button></div>
+      </article>
+      <div class="title-row"><h2>运行记录</h2><button id="clearLog"><svg class="ico"><use href="#i-erase"/></svg>清空</button></div>
+      <div id="log" class="surface" role="log"></div>
+    </section>
+    <section id="settingsPage" class="page hide">
+      <h1>设置</h1>
+      <h2>任务偏好</h2>
+      <div class="surface preferences">
+        <label><span>任务倍率 <b class="num" id="speedVal">3×</b></span><small>控制课件之间的等待时间</small><input id="speed" type="range" min="1" max="10" step="0.5" value="3" /></label>
+        <label><span>每批时长 <b class="num" id="tickVal">300 秒</b></span><small>仅对按时长分批的课件生效</small><input id="tickSeconds" type="range" min="15" max="900" step="15" value="300" /></label>
+        <label class="toggle">只处理未完成课件<input id="onlyIncomplete" type="checkbox" checked /></label>
+        <label class="toggle">自动发送讨论<input id="autoDiscuss" type="checkbox" /></label>
+        <label id="discussBox" class="hide">讨论内容<small>每个话题都会发送相同的内容</small><textarea id="discussText" rows="3">这个章节的内容讲得比较清楚，重点已经记到笔记里了。</textarea></label>
+      </div>
+      <h2>账号与应用</h2>
+      <div class="surface preferences">
+        <button id="switchAccount">切换账号<svg class="ico"><use href="#i-next"/></svg></button>
+        <div>小野寺肘击网课<small id="appVersion"></small></div>
+      </div>
+    </section>
   </main>
-
-  <div class="dock">
-    <div class="dock-info"><span class="dock-mark"><svg class="ico"><use href="#i-grid"/></svg></span><span><b id="pickedInfo">未选课程</b><small>选好课程后开始</small></span></div>
-    <button id="brushBtn" class="btn btn-primary btn-start"><svg class="ico"><use href="#i-play"/></svg><span>开始任务</span></button>
-  </div>
+  <nav aria-label="主导航">
+    <button data-go="courses" aria-current="page"><svg class="ico"><use href="#i-library"/></svg>课程</button>
+    <button data-go="tasks"><svg class="ico"><use href="#i-task"/></svg>任务<i id="taskSignal" class="hide"></i></button>
+    <button data-go="settings"><svg class="ico"><use href="#i-settings"/></svg>设置</button>
+  </nav>
 </section>
-
-<div id="toast" class="toast"></div>
+<dialog id="lessonSheet" aria-labelledby="lessonTitle">
+  <div class="sheet-header"><h2 id="lessonTitle"></h2><button class="circle" id="closeLessons" aria-label="关闭课件列表"><svg class="ico"><use href="#i-close"/></svg></button></div>
+  <div id="lessonList" aria-live="polite"></div>
+</dialog>
+<div id="toast" role="status"></div>
 <div id="captcha-host"></div>
 <script type="module" src="/app.js"></script>
 </body>

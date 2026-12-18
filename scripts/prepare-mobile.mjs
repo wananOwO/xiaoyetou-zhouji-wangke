@@ -433,59 +433,59 @@ for (const f of found) {
   ok(`${f} → dist/${path.basename(dest)}  (${(fs.statSync(dest).size / 1048576).toFixed(2)} MB)`);
 }
 
-/**
- * 6. 出厂自检：把刚出的 APK 解开来，确认里面的界面**就是当前源码**。
- *
- * 这一步是吃过亏才加的：Gradle 的 assets 合并任务有时候会判成 UP-TO-DATE，
- * 于是"我明明改了界面，装上新包还是旧的"。这里直接读 APK 里的文件比对版本号 +
- * 几个关键结构，不一致就**让打包失败**，而不是悄悄给你一个旧包。
- */
+// 6. 逐文件检查 APK 是否包含本次生成的页面和引擎，避免 Gradle 复用旧的 assets。
 step(6, 'APK 内容自检');
 {
   const apk = path.join(distDir, `${PRODUCT_SLUG}-${release ? 'release' : 'debug'}.apk`);
-  const entries = execFileSync('powershell', [
-    '-NoProfile', '-Command',
-    `Add-Type -AssemblyName System.IO.Compression.FileSystem;` +
-    `$z=[System.IO.Compression.ZipFile]::OpenRead('${apk}');` +
-    `$z.Entries | Where-Object { $_.FullName -like 'assets/public/*' } | ForEach-Object { $_.FullName };` +
-    `$z.Dispose()`,
-  ], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
-
-  const need = ['assets/public/index.html', 'assets/public/app.js', 'assets/public/aurora.css', 'assets/public/core/platforms/icve.mjs'];
-  for (const n of need) if (!entries.includes(n)) die(`APK 里缺 ${n}`);
-
-  // 用 PowerShell 解 zip 太啰嗦，直接拿 node 的 zlib 读不了 zip；改用 Expand-Archive 到临时目录
-  const tmp = path.join(distDir, '.apkcheck');
-  fs.rmSync(tmp, { recursive: true, force: true });
-  fs.mkdirSync(tmp, { recursive: true });
-  execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${apk}' -DestinationPath '${tmp}' -Force`]);
-
-  const apkHtml = fs.readFileSync(path.join(tmp, 'assets', 'public', 'index.html'), 'utf8');
-  const apkJsj = fs.readFileSync(path.join(tmp, 'assets', 'public', 'app.js'), 'utf8');
-  const srcHtml = fs.readFileSync(path.join(root, 'web', 'index.html'), 'utf8');
-  const srcJs = fs.readFileSync(path.join(root, 'web', 'app.js'), 'utf8');
-  const version = /APP_VERSION\s*=\s*'([^']+)'/.exec(srcJs)?.[1] || '?';
-
+  // Windows 自带的 bsdtar 能直接读 APK。只读指定条目，不向构建目录展开归档。
+  const reader = isWin ? 'tar' : 'unzip';
+  const web = path.join(root, 'web');
   const problems = [];
-  if (apkHtml !== srcHtml) problems.push('index.html 与源码不一致');
-  if (apkJsj !== srcJs) problems.push('app.js 与源码不一致');
-  if (!apkJsj.includes(`APP_VERSION = '${version}'`)) problems.push(`app.js 里的版本号不是 ${version}`);
-  for (const [label, re] of [
-    ['我的课程默认折叠', /<details[^>]*id="coursesCard"(?![^>]*\bopen\b)/],
-    ['刷课参数默认折叠', /<details[^>]*id="paramsCard"(?![^>]*\bopen\b)/],
-    ['讨论默认不勾', /id="autoDiscuss"[^>]*type="checkbox"(?![^>]*\bchecked\b)/],
-    ['课程只显示名字+进度', /course-pct/],
-  ]) {
-    if (!re.test(apkHtml) && !re.test(apkJsj)) problems.push(`缺少「${label}」`);
+  const required = [
+    'index.html', 'app.js', 'aurora.css', 'engine-api.mjs', 'captcha.mjs', 'manifest.webmanifest',
+    'assets/coast.png', 'assets/kosaki-icon.png', 'core/platforms/icve.mjs', 'core/tasks/brush.mjs',
+  ];
+  const files = new Set(required);
+  for (const file of fs.readdirSync(web, { recursive: true })) {
+    if (fs.statSync(path.join(web, file)).isFile()) files.add(file.split(path.sep).join('/'));
   }
-  fs.rmSync(tmp, { recursive: true, force: true });
+  for (const file of files) {
+    const entry = `assets/public/${file}`;
+    const source = path.join(web, file);
+    if (!fs.existsSync(source)) die(`源码缺少 web/${file}`);
+    const expected = fs.readFileSync(source);
+    try {
+      const bytes = execFileSync(reader, [isWin ? '-xOf' : '-p', apk, entry], {
+        maxBuffer: Math.max(1024 * 1024, expected.length + 1024),
+      });
+      if (!bytes.equals(expected)) problems.push(`${entry} 与源码不一致`);
+    } catch (err) {
+      if (err.code === 'ENOENT') die(`APK 自检需要 ${reader}，请确认它在 PATH 中`);
+      problems.push(`读取失败或缺少 ${entry}`);
+    }
+  }
+  const html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(web, 'app.js'), 'utf8');
+  const version = /\bAPP_VERSION\s*=\s*['"](v\d+\.\d+\.\d+[\w.+-]*)['"]/.exec(js)?.[1];
+  if (!version || !html.includes('id="appVersion"')) problems.push('缺少应用版本号');
+  for (const [label, source, re] of [
+    ['课程、任务、设置导航', html, /<nav\b[\s\S]*data-go="courses"[\s\S]*data-go="tasks"[\s\S]*data-go="settings"/],
+    ['课程同步状态', html, /id="syncStatus"/],
+    ['选课操作栏', html, /id="selection"/],
+    ['课件预览', html, /<dialog\b[^>]*id="lessonSheet"/],
+    ['讨论默认不勾', html, /id="autoDiscuss"[^>]*type="checkbox"(?![^>]*\bchecked\b)/],
+    ['课程进度', js, /course-pct/],
+    ['音频时长', js, /durationText\(l\.duration\)/],
+  ]) {
+    if (!re.test(source)) problems.push(`缺少「${label}」`);
+  }
 
   if (problems.length) {
     console.error('\n  ✗ APK 内容自检没过：');
     for (const p of problems) console.error(`     · ${p}`);
-    die('APK 里的界面不是当前源码，装上去会看到旧界面。请删除 mobile/android/app/build 后重打。');
+    die('APK 资源或页面结构检查失败，请核对上面的文件和功能后重新构建。');
   }
-  ok(`APK 里的界面 = 当前源码（${version}）`);
+  ok(`APK 已核对 ${files.size} 个页面、图像和引擎文件（${version}）`);
 }
 
 console.log('\n──────────────────────────────────────────────');

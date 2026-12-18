@@ -13,61 +13,84 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     return localApi;
   }
 
+  const APP_VERSION = 'v0.5.0';
   const state = {
-    accountId: localStorage.getItem('accountId') || null,
-    accounts: [],
-    domains: [],
-    captcha: null,
-    courses: [],
-    picked: new Set(),
-    courseDomain: 'all',
-    search: '',
-    paramsOpen: false,
-    coursesOpen: false,
-    task: null,
+    accountId: null, courses: [], domains: [], picked: new Set(), domain: 'all',
+    task: null, sync: null, syncing: false, page: 'courses', captcha: null,
   };
+  const icon = (name) => `<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  const keyOf = (c) => JSON.stringify([c.domain, c.courseId, c.courseInfoId || '', c.classId || c.clazzId || '']);
+  const accountUrl = (path) => `/api/accounts/${state.accountId}/${path}`;
+  const isActive = () => ['running', 'paused', 'pending'].includes(state.task?.status);
+  const formatTime = (date) => new Date(date).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+  const domainName = (id) => state.domains.find((d) => d.domain === id)?.short || id;
 
-  /**
-   * 版本号：装的是新包还是旧包，看这个一眼就知道。
-   * 改了界面一定跟着改这里，否则"我明明改了怎么没生效"又要扯半天。
-   */
-  const APP_VERSION = 'v0.4.1';
-
-  function applyTheme(theme, persist = true) {
-    const next = theme === 'light' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    if (persist) localStorage.setItem('kosaki-elbow-theme', next);
-    const light = next === 'light';
-    $$('#themeToggle, #themeToggleLogin').forEach((button) => {
-      if (!button) return;
-      button.querySelector('.theme-icon use')?.setAttribute('href', light ? '#i-moon' : '#i-sun');
-      button.querySelector('.theme-label').textContent = light ? '夜间' : '白天';
-      button.setAttribute('aria-label', light ? '切换到夜间模式' : '切换到白天模式');
+  function applyTheme(theme) {
+    const light = theme === 'light';
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]').content = light ? '#f3f7fd' : '#101828';
+    $$('.theme').forEach((btn) => {
+      btn.setAttribute('aria-label', light ? '切换到夜间模式' : '切换到白天模式');
+      btn.querySelector('use').setAttribute('href', light ? '#i-moon' : '#i-sun');
     });
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#e8eef7' : '#0b1422');
   }
 
-  function bindAtmosphere() {
-    const saved = localStorage.getItem('kosaki-elbow-theme');
-    applyTheme(saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), false);
-    $$('#themeToggle, #themeToggleLogin').forEach((button) => button?.addEventListener('click', () => {
-      applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
-    }));
-    const root = document.documentElement;
-    const move = (event) => {
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const x = (event.clientX / Math.max(window.innerWidth, 1) - .5) * 2;
-      const y = (event.clientY / Math.max(window.innerHeight, 1) - .5) * 2;
-      root.style.setProperty('--parallax-x', `${(x * 12).toFixed(2)}px`);
-      root.style.setProperty('--parallax-y', `${(y * 10).toFixed(2)}px`);
-    };
-    window.addEventListener('pointermove', move, { passive: true });
+  function navigate(page) {
+    $('#toast').classList.remove('show');
+    state.page = page;
+    $$('.page').forEach((el) => el.classList.toggle('hide', el.id !== `${page}Page`));
+    $$('nav button').forEach((btn) => {
+      if (btn.dataset.go === page) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    window.scrollTo(0, 0);
+    if (page === 'tasks') $('#log').scrollTop = $('#log').scrollHeight;
   }
 
-  const stateLabel = { running: '刷课中', paused: '已暂停', done: '已完成', stopped: '已停止', pending: '排队中' };
-  let logSeen = new Set();
+  function showLogin() {
+    discardCaptcha();
+    $('#appPage').classList.add('hide');
+    $('#loginPage').classList.remove('hide');
+    $('#username').value = $('#password').value = '';
+    setLoginMsg('');
+    hidePassword(true);
+    state.accountId = null;
+    localStorage.removeItem('accountId');
+    window.scrollTo(0, 0);
+  }
 
-  /* ------------------------------------------------------------- 基础 */
+  function hidePassword(hidden) {
+    $('#password').type = hidden ? 'password' : 'text';
+    $('#reveal').setAttribute('aria-label', hidden ? '显示密码' : '隐藏密码');
+    $('#reveal use').setAttribute('href', hidden ? '#i-hidden' : '#i-eye');
+  }
+
+  async function enter(account) {
+    state.accountId = account.id;
+    localStorage.setItem('accountId', account.id);
+    state.task = null;
+    state.domain = 'all';
+    state.picked.clear();
+    state.courses = [];
+    state.sync = null;
+    state.syncing = false;
+    $('#log').replaceChildren();
+    $('#courseSearch').value = '';
+    $('#autoDiscuss').checked = false;
+    $('#discussBox').classList.add('hide');
+    $('#discussText').value = $('#discussText').defaultValue;
+    $('#accountLine').textContent = account.nickname || account.username;
+    $('#schoolLine').textContent = account.school || '智慧职教';
+    const [{ domains }, data] = await Promise.all([req(accountUrl('domains')), req(accountUrl('courses'))]);
+    state.domains = domains;
+    setCourses(data);
+    $('#loginPage').classList.add('hide');
+    $('#appPage').classList.remove('hide');
+    navigate('courses');
+    await loadTasks(true);
+    if (state.sync) logSync(state.sync);
+    else if (!state.courses.length) await syncCourses();
+  }
 
   function toast(msg, ms = 2200) {
     const t = $('#toast');
@@ -102,66 +125,13 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     el.className = 'login-msg ' + cls;
   }
 
-  /* --------------------------------------------------------------- 启动 */
-
-  async function boot() {
-    $('#appVersion').textContent = APP_VERSION;
-    bindAtmosphere();
-    bindLogin();
-    bindCourse();
-    await loadAccounts();
-    connectEvents();
-
-    if (state.accountId && (await accountStillWorks())) {
-      showApp(true);
-      await Promise.all([refreshDomains(), loadCourses(), loadTasks()]);
-    } else {
-      showApp(false);
-      setTimeout(() => $('#username')?.focus(), 240);
-    }
-  }
-
-  async function accountStillWorks() {
-    try {
-      const r = await req(`/api/accounts/${state.accountId}/domains`);
-      return (r.domains || []).some((d) => d.loggedIn);
-    } catch {
-      return false;
-    }
-  }
-
-  function showApp(show) {
-    $('#loginPage').classList.toggle('hide', show);
-    $('#appPage').classList.toggle('hide', !show);
-  }
-
-  /* ============================================================== 登录
-   *
-   *  1. 用户在 App 里填账号密码
-   *  2. 点「登录」→ 弹出**官方滑块**（阿里云验证码组件，SDK 从阿里 CDN 拉）
-   *  3. 用户自己滑 → 拿到 captchaVerifyParam
-   *  4. 账号密码 + captchaVerifyParam → SSO 换 loginToken → 逐板块换 access_token
-   *
-   * 滑块一律由用户滑；App 不做图像识别、不猜轨迹、也不缓存验证结果。
-   */
-
   const CAPTCHA_SRC = 'https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js';
   const CAPTCHA_LOGO = 'https://file.icve.com.cn/app/site/prod/zyzyzx_components/zhzj_logo.webp';
   let captchaInstance = null;
   let captchaScriptPromise = null;
 
-  function bindLogin() {
-    $('#switchAccount').addEventListener('click', () => {
-      discardCaptcha();
-      showApp(false);
-      setLoginMsg('');
-      setTimeout(() => $('#username')?.focus(), 200);
-    });
-    $('#loginBtn').addEventListener('click', onLoginClick);
-    $('#password').addEventListener('keydown', (e) => { if (e.key === 'Enter') onLoginClick(); });
-  }
-
   async function onLoginClick() {
+    if ($('#loginBtn').disabled) return;
     const username = $('#username').value.trim();
     const password = $('#password').value;
     if (!username || !password) { setLoginMsg('账号和密码都要填', 'err'); return; }
@@ -170,7 +140,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     $('#loginBtn').disabled = true;
     try {
       const param = await askCaptcha();
-      if (!param) { setLoginMsg('', ''); return; }   // 用户自己取消了
+      if (!param) return;   // 用户自己取消了
       await doPasswordLogin(username, password, param);
     } catch (err) {
       setLoginMsg(err.message || '登录失败', 'err');
@@ -267,7 +237,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
         button: '#loginBtn',
         captchaLogoImg: CAPTCHA_LOGO,
         language: 'cn',
-        slideStyle: { width: 360, height: 40 },
+        slideStyle: { width: Math.min(360, window.innerWidth - 56), height: 40 },
         success(param) {
           settled = true;
           clearTimeout(timer);
@@ -276,6 +246,12 @@ import { normalizeCaptchaParam } from './captcha.mjs';
             pendingCaptchaResolve(captchaVerifyParam);
             pendingCaptchaResolve = null;
           }
+        },
+        onClose() {
+          if (!pendingCaptchaResolve) return;
+          pendingCaptchaResolve('');
+          pendingCaptchaResolve = null;
+          setLoginMsg('');
         },
         fail() {
           if (pendingCaptchaResolve) { pendingCaptchaResolve(''); pendingCaptchaResolve = null; }
@@ -300,7 +276,7 @@ import { normalizeCaptchaParam } from './captcha.mjs';
         body: { username, password, captchaVerifyParam, sceneId: state.captcha?.sceneId },
       });
       $('#password').value = '';
-      await afterLogin(r.account, r.okDomains || []);
+      await enter(r.account);
     } catch (err) {
       const msg = err.message || '登录失败';
       setLoginMsg(msg, 'err');
@@ -308,345 +284,322 @@ import { normalizeCaptchaParam } from './captcha.mjs';
     }
   }
 
-  async function afterLogin(account, okDomains = []) {
-    state.accountId = account.id;
-    localStorage.setItem('accountId', state.accountId);
-    showApp(true);
-    $('#coursesCard').open = true;   // 刚登录，直接把课程摊开
-    toast(`登录成功${account.nickname ? '：' + account.nickname : ''}${okDomains.length ? ` · 可用板块 ${okDomains.join(' / ')}` : ''}`, 3000);
-    await loadAccounts();
-    await Promise.all([refreshDomains(), loadCourses(), loadTasks()]);
-  }
 
-  /* ============================================================== 账号 */
-
-  async function loadAccounts() {
-    const r = await req('/api/accounts');
-    state.accounts = r.accounts || [];
-    if (!state.accountId && state.accounts[0]) {
-      state.accountId = state.accounts[0].id;
-      localStorage.setItem('accountId', state.accountId);
-    }
-    const cur = state.accounts.find((a) => a.id === state.accountId);
-    $('#accountLine').textContent = cur
-      ? `${cur.nickname || cur.username}${cur.school ? ' · ' + cur.school : ''}`
-      : '未登录';
-  }
-
-  async function refreshDomains() {
-    if (!state.accountId) return;
-    try {
-      const r = await req(`/api/accounts/${state.accountId}/domains`);
-      state.domains = (r.domains || []).map((d) => ({ ...d, ...(state.domains.find((x) => x.domain === d.domain) || {}) }));
-      renderFilter();
-    } catch { /* 忽略 */ }
-  }
-
-  /* ============================================================== 课程 */
-
-  function bindCourse() {
-    $('#syncBtn').addEventListener('click', (e) => {
-      e.preventDefault();      // 同步按钮在 <summary> 里，别顺带把面板开关切了
-      e.stopPropagation();
-      syncCourses();
+  function bindActions() {
+    $$('.theme').forEach((btn) => btn.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      applyTheme(next);
+      localStorage.setItem('kosaki-elbow-theme', next);
+    }));
+    $$('[data-go]').forEach((btn) => btn.addEventListener('click', () => navigate(btn.dataset.go)));
+    $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); onLoginClick(); });
+    $('#reveal').addEventListener('click', () => hidePassword($('#password').type === 'text'));
+    $('#switchAccount').addEventListener('click', showLogin);
+    $('#syncBtn').addEventListener('click', syncCourses);
+    $('#syncStatus').addEventListener('click', (e) => {
+      if (e.target.closest('button')) showLogin();
     });
     $('#brushBtn').addEventListener('click', startBrush);
-    $('#pauseBtn').addEventListener('click', togglePause);
-    $('#stopBtn').addEventListener('click', stopTask);
-    $('#clearLog').addEventListener('click', () => { $('#log').textContent = ''; logSeen.clear(); });
+    $('#pauseBtn').addEventListener('click', () => taskAction(state.task?.status === 'paused' ? 'resume' : 'pause'));
+    $('#stopBtn').addEventListener('click', () => taskAction('stop'));
+    $('#clearLog').addEventListener('click', () => $('#log').replaceChildren());
     $('#tickSeconds').addEventListener('input', (e) => { $('#tickVal').textContent = `${e.target.value} 秒`; });
-    $('#speed').addEventListener('input', (e) => { $('#speedVal').textContent = `${e.target.value}x`; });
-
-    // 课程筛选：几百门课的时候靠这个找人
-    $('#courseSearch').addEventListener('input', (e) => { state.search = e.target.value.trim(); renderCourses(); });
-    $('#pickIncomplete').addEventListener('click', () => pickAllIncomplete());
-    $('#pickClear').addEventListener('click', () => { state.picked.clear(); renderCourses(); });
-
-    // 讨论：勾了才发，勾了才展开内容框
-    $('#autoDiscuss').addEventListener('change', (e) => {
-      $('#discussBox').classList.toggle('hide', !e.target.checked);
-      $('#paramsHint').textContent = e.target.checked ? '会发讨论' : '默认即可';
+    $('#speed').addEventListener('input', (e) => { $('#speedVal').textContent = `${e.target.value}×`; });
+    $('#autoDiscuss').addEventListener('change', (e) => $('#discussBox').classList.toggle('hide', !e.target.checked));
+    $('#courseSearch').addEventListener('input', renderCourses);
+    $('#domainFilter').addEventListener('click', (e) => {
+      const chip = e.target.closest('button');
+      if (!chip) return;
+      state.domain = chip.dataset.domain;
+      renderFilter();
+      renderCourses();
     });
-    $('#paramsCard').addEventListener('toggle', (e) => { state.paramsOpen = e.target.open; });
-    $('#coursesCard').addEventListener('toggle', (e) => { state.coursesOpen = e.target.open; });
+    $('#pickClear').addEventListener('click', () => { state.picked.clear(); renderCourses(); });
+    $('#pickIncomplete').addEventListener('click', () => {
+      for (const course of visibleCourses()) if (course.percent < 100) state.picked.add(course.key);
+      renderCourses();
+    });
+    $('#courseList').addEventListener('click', (e) => {
+      const row = e.target.closest('.course');
+      if (!row) return;
+      const course = state.courses.find((c) => c.key === row.dataset.key);
+      if (e.target.closest('.preview')) { openLessons(course); return; }
+      const on = !state.picked.has(course.key);
+      if (on) state.picked.add(course.key);
+      else state.picked.delete(course.key);
+      row.classList.toggle('selected', on);
+      row.querySelector('.pick').setAttribute('aria-pressed', String(on));
+      updateSelection();
+    });
+    $('#closeLessons').addEventListener('click', () => $('#lessonSheet').close());
+    $('#lessonSheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+    $('#lessonSheet').addEventListener('close', () => { lessonRequest++; });
   }
 
-  /** 一键：把所有未完成、且当前筛选可见的课程选上 */
-  function pickAllIncomplete() {
-    const list = visibleCourses().filter((c) => (Number(c.percent) || 0) < 100);
-    if (!list.length) { toast('当前列表里没有未完成的课'); return; }
-    for (const c of list) state.picked.add(c.key);
+  function setCourses({ courses, sync }) {
+    state.sync = sync;
+    state.courses = courses.map((c) => ({ ...c, key: keyOf(c), percent: Math.min(100, Math.max(0, Number(c.percent) || 0)) }))
+      .sort((a, b) => Number(a.percent === 100) - Number(b.percent === 100));
+    const keys = new Set(state.courses.map((c) => c.key));
+    for (const key of state.picked) if (!keys.has(key)) state.picked.delete(key);
+    const count = courses.length;
+    $('#courseCount').textContent = count;
+    $('#todoCount').textContent = state.courses.filter((c) => c.percent < 100).length;
+    $('#overallProgress').textContent = count ? Math.round(state.courses.reduce((n, c) => n + c.percent, 0) / count) : 0;
+    const errors = sync?.errors || [];
+    const status = $('#syncStatus');
+    status.classList.toggle('hide', !errors.length);
+    status.replaceChildren();
+    if (errors.length) {
+      const labels = errors.map((e) => domainName(e.domain)).join('、');
+      const expired = errors.some((e) => e.tokenExpired);
+      status.textContent = `${labels} 同步失败。${sync.retained ? `已保留 ${sync.retained} 门缓存课程。` : ''}${expired ? '登录已失效。' : '请在任务页查看原因。'}`;
+      if (expired) status.insertAdjacentHTML('beforeend', '<button>重新登录</button>');
+    }
+    renderFilter();
     renderCourses();
-    toast(`已选 ${list.length} 门未完成课程`);
+    renderSyncButton();
+  }
+
+  function logSync(sync) {
+    const msg = sync.stale ? '同步失败' : sync.errors.length ? '部分同步成功' : '同步完成';
+    appendLog(`${msg}，共 ${sync.count} 门课程`, sync.at, sync.errors.length ? 'warn' : 'ok');
+    for (const e of sync.errors) appendLog(`${domainName(e.domain)} · ${e.error}`, sync.at, 'err');
+    return msg;
+  }
+
+  function renderSyncButton() {
+    $('#syncBtn').disabled = state.syncing;
+    $('#syncText').textContent = state.syncing ? '同步中' : '同步课程';
   }
 
   async function syncCourses() {
-    if (!state.accountId) return;
-    const btn = $('#syncBtn');
-    btn.disabled = true;
-    $('#syncText').textContent = '同步中';
+    if (state.syncing || !state.accountId) return;
+    const account = state.accountId;
+    state.syncing = true;
+    renderSyncButton();
     try {
-      const r = await req(`/api/accounts/${state.accountId}/sync`, { method: 'POST' });
-      $('#coursesCard').open = true;     // 同步完自动展开，不然刷了个寂寞
-      await Promise.all([refreshDomains(), loadCourses()]);
-      const failed = (r.errors || []).filter((e) => e.error);
-      toast(r.stale
-        ? `同步失败，已保留原有课程：${r.count} 门`
-        : `同步完成：${r.count} 门${failed.length ? `（${failed.length} 个板块失败）` : ''}`, 3000);
-      if (failed.length) appendLog('⚠️ ' + failed.map((f) => `${f.domain}: ${f.error}`).join('；'));
+      const sync = await req(accountUrl('sync'), { method: 'POST' });
+      if (account !== state.accountId) return;
+      const data = await req(accountUrl('courses'));
+      if (account !== state.accountId) return;
+      if (!sync.stale) {
+        state.domain = 'all';
+        $('#courseSearch').value = '';
+      }
+      setCourses(data);
+      const summary = logSync(sync);
+      if (state.page === 'courses' || sync.errors.length) toast(`${summary} · ${sync.count} 门课程`);
     } catch (err) {
-      toast('同步失败：' + err.message, 3000);
-      appendLog('❌ 同步失败：' + err.message);
+      if (account !== state.accountId) return;
+      toast(`同步失败，${err.message}`);
+      appendLog(err.message, Date.now(), 'err');
     } finally {
-      btn.disabled = false;
-      $('#syncText').textContent = '同步';
+      if (account === state.accountId) { state.syncing = false; renderSyncButton(); }
     }
-  }
-
-  async function loadCourses() {
-    if (!state.accountId) return;
-    try {
-      const r = await req(`/api/accounts/${state.accountId}/courses`);
-      state.courses = (r.courses || []).map((c) => ({ ...c, key: `${c.domain}|${c.courseId}` }));
-      const keys = new Set(state.courses.map((c) => c.key));
-      for (const k of [...state.picked]) if (!keys.has(k)) state.picked.delete(k);
-      renderFilter();
-      renderCourses();
-    } catch { /* 忽略 */ }
   }
 
   function renderFilter() {
-    const box = $('#domainFilter');
-    if (!state.courses.length) { box.className = ''; box.innerHTML = ''; return; }
-    box.className = 'chips';
-    const counts = {};
-    state.courses.forEach((c) => { counts[c.domain] = (counts[c.domain] || 0) + 1; });
-    const logged = state.domains.filter((d) => d.loggedIn !== false);
-    box.innerHTML = [`<button class="chip${state.courseDomain === 'all' ? ' on' : ''}" data-d="all">全部 ${state.courses.length}</button>`]
-      .concat(logged.map((d) => `<button class="chip${state.courseDomain === d.domain ? ' on' : ''}" data-d="${d.domain}">${esc(d.short || d.label)} ${counts[d.domain] || 0}</button>`))
-      .join('');
-    $$('#domainFilter .chip').forEach((c) => c.addEventListener('click', () => {
-      state.courseDomain = c.dataset.d;
-      renderFilter();
-      renderCourses();
-    }));
+    const choices = [{ domain: 'all', short: '全部' }, ...state.domains];
+    $('#domainFilter').innerHTML = choices.map(({domain, short}) => {
+      const n = state.courses.filter((c) => domain === 'all' || domain === c.domain).length;
+      return `<button data-domain="${esc(domain)}" aria-pressed="${state.domain === domain}">${esc(short)} <small>${n}</small></button>`;
+    }).join('');
   }
 
-  const visibleCourses = () => {
-    const kw = (state.search || '').toLowerCase();
-    return state.courses.filter((c) => {
-      if (state.courseDomain !== 'all' && c.domain !== state.courseDomain) return false;
-      if (!kw) return true;
-      return `${c.title} ${c.teacher || ''} ${c.className || ''} ${c.domainLabel || ''}`.toLowerCase().includes(kw);
-    });
-  };
+  function visibleCourses() {
+    const kw = $('#courseSearch').value.trim().toLowerCase();
+    return state.courses.filter((c) => (state.domain === 'all' || state.domain === c.domain)
+      && [c.title, c.teacher, c.className, c.domainLabel].join(' ').toLowerCase().includes(kw));
+  }
+
+  function cover(course) {
+    const themes = ['plane', 'leaf', 'audio', 'monitor', 'book', 'star'];
+    const match = [/政策|政治|思想|历史/, /健康|心理|生物/, /英语|听力|音乐/, /计算机|软件|数据|网络/, /语文|写作|文学/]
+      .findIndex((re) => re.test(course.title));
+    const color = match < 0 ? Array.from(course.title).reduce((sum, ch) => sum + ch.codePointAt(0), 0) % themes.length : match;
+    return `<span class="cover cover-${color}">${icon(themes[color])}</span>`;
+  }
 
   function renderCourses() {
-    const box = $('#courseList');
-    if (!state.accountId) { box.innerHTML = '<div class="empty">先登录</div>'; updatePicked(); return; }
     const list = visibleCourses();
-
-    if (!state.courses.length) {
-      box.innerHTML = '<div class="empty">还没有课程，点右上角「同步」</div>';
-      updatePicked();
-      return;
-    }
+    const box = $('#courseList');
+    $('#pickIncomplete').disabled = !list.some((c) => c.percent < 100);
+    updateSelection();
     if (!list.length) {
-      box.innerHTML = '<div class="empty">没有匹配的课程</div>';
-      updatePicked();
+      const filtered = state.courses.length > 0;
+      const failed = state.sync?.errors?.length;
+      const title = filtered ? '没有匹配的课程' : failed ? '暂未获取到课程' : '暂无已加入的课程';
+      const help = filtered ? '试试其他关键词或课程来源' : failed ? '请检查登录状态或网络后重新同步' : '加入课程后，点「同步课程」更新列表';
+      box.innerHTML = `<div class="empty">${icon('library')}<h2>${title}</h2><p>${help}</p></div>`;
       return;
     }
-
-    // 未完成的排前面，一眼就能看到该刷哪些
-    const sorted = [...list].sort((a, b) => (Number(a.percent) || 0) - (Number(b.percent) || 0));
-    box.innerHTML = sorted.map((c) => {
+    box.innerHTML = list.map((c) => {
       const on = state.picked.has(c.key);
-      const pct = Math.min(100, Number(c.percent) || 0);
-      const done = pct >= 100;
-      // 只显示课程名 + 进度：平台给的元信息不准，显示出来只会误导
-      return `<div class="course${on ? ' on' : ''}${done ? ' done' : ''}" data-key="${esc(c.key)}">
-        <span class="box"><svg class="ico ico-sm"><use href="#i-check"/></svg></span>
-        <div class="course-main">
-          <div class="course-title">${esc(c.title)}</div>
-          <div class="course-foot">
-            <div class="bar"><i style="width:${pct}%"></i></div>
-            <span class="course-pct num">${pct.toFixed(0)}%</span>
-          </div>
-        </div>
-      </div>`;
+      const meta = [...new Set([domainName(c.domain), c.teacher, c.className].filter(Boolean))].join(' · ');
+      const title = c.title.replace(/^(?:SPOC|MOOC|国家级资源库|资源库)\s*·\s*/i, '') || c.title;
+      return `<article class="course${on ? ' selected' : ''}${c.percent >= 100 ? ' done' : ''}" data-key="${esc(c.key)}">
+        <button class="preview" aria-label="查看课件 ${esc(c.title)}">
+          ${cover(c)}<span class="course-copy">
+            <span class="course-title"><span>${esc(title)}</span>${icon('next')}</span>
+            <span class="meta">${esc(meta)}</span>
+            <span class="progress"><span class="bar"><i style="width:${c.percent}%"></i></span><span class="course-pct num">${c.percent}%</span></span>
+          </span>
+        </button>
+        <button class="pick" aria-label="选择 ${esc(c.title)}" aria-pressed="${on}"><span>${icon('check')}</span></button>
+      </article>`;
     }).join('');
-
-    $$('#courseList .course').forEach((el) => el.addEventListener('click', () => {
-      const k = el.dataset.key;
-      if (state.picked.has(k)) state.picked.delete(k);
-      else state.picked.add(k);
-      renderCourses();
-    }));
-    updatePicked();
   }
 
-  function updatePicked() {
-    $('#pickedInfo').textContent = state.picked.size ? `已选 ${state.picked.size} 门` : '未选课程';
-
-    // 折叠状态下也得看得见整体情况，所以把统计放到标题上
-    const all = state.courses;
-    const undone = all.filter((c) => (Number(c.percent) || 0) < 100).length;
-    const pct = all.length
-      ? Math.round((all.reduce((s, c) => s + Math.min(100, Number(c.percent) || 0), 0) / all.length) * 10) / 10
-      : 0;
-    $('#courseCount').textContent = String(all.length);
-    $('#todoCount').textContent = String(undone);
-    $('#overallProgress').textContent = `${pct}%`;
-    $('#coursesStat').textContent = all.length
-      ? `${all.length} 门 · 未完成 ${undone} · 整体 ${pct}%`
-      : '未同步';
+  function updateSelection() {
+    const n = state.picked.size;
+    $('#selection').classList.toggle('hide', n === 0);
+    $('#coursesPage').classList.toggle('picking', n > 0);
+    $('#pickedInfo').textContent = `已选 ${n} 门`;
   }
 
-  /* ============================================================== 刷课 */
+  function durationText(seconds) {
+    if (!seconds) return '时长未知';
+    const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+    return parts.map((n) => String(n).padStart(2, '0')).join(':');
+  }
+
+  let lessonRequest = 0;
+  async function openLessons(c) {
+    const seq = ++lessonRequest;
+    const box = $('#lessonList');
+    $('#lessonTitle').textContent = c.title;
+    box.textContent = '正在读取课件…';
+    $('#lessonSheet').showModal();
+    const q = new URLSearchParams({ domain: c.domain, courseId: c.courseId, courseInfoId: c.courseInfoId || '', classId: c.classId || c.clazzId || '' });
+    try {
+      const { lessons } = await req(`${accountUrl('lessons')}?${q}`);
+      if (seq !== lessonRequest) return;
+      box.innerHTML = lessons.map((l) => {
+        const audio = l.mediaType === '音频';
+        const duration = audio || l.duration || l.mediaType === '视频' ? ` · ${durationText(l.duration)}` : '';
+        return `<div class="lesson">${icon(audio ? 'audio' : 'book')}<div>${esc(l.title)}<small>${esc(l.mediaType)}${duration}</small></div>${l.progress ? '<small>已完成</small>' : ''}</div>`;
+      }).join('') || '未读取到课件，请检查课程是否已开放。';
+      box.scrollTop = 0;
+    } catch (err) {
+      if (seq === lessonRequest) box.textContent = `读取课件失败，${err.message}`;
+    }
+  }
 
   async function startBrush() {
-    if (!state.accountId) { toast('先登录'); return; }
+    if (isActive()) { navigate('tasks'); toast('请先结束当前任务'); return; }
     const picked = state.courses.filter((c) => state.picked.has(c.key));
-    if (!picked.length) { toast('先勾选要刷的课程'); return; }
-
+    if (!picked.length) return;
+    const accountId = state.accountId;
+    const refs = picked.map(({ domain, courseId, courseInfoId, classId, clazzId, title }) =>
+      ({ domain, courseId, courseInfoId, classId, clazzId, title }));
     const options = {
-      tickSeconds: Number($('#tickSeconds').value),
-      speed: Number($('#speed').value),
-      paceMs: [400, 1400],
-      onlyIncomplete: $('#onlyIncomplete').checked,
-      discussEnabled: $('#autoDiscuss').checked,     // 不勾就不发讨论
-      discussText: $('#discussText').value.trim() || undefined,
+      speed: Number($('#speed').value), tickSeconds: Number($('#tickSeconds').value),
+      paceMs: [400, 1400], onlyIncomplete: $('#onlyIncomplete').checked,
+      discussEnabled: $('#autoDiscuss').checked, discussText: $('#discussText').value.trim() || undefined,
     };
+    $('#brushBtn').disabled = true;
     try {
-      const r = await req('/api/tasks/brush', {
-        method: 'POST',
-        body: {
-          accountId: state.accountId,
-          refs: picked.map((c) => ({
-            domain: c.domain,
-            courseId: c.courseId,
-            courseInfoId: c.courseInfoId,
-            classId: c.classId || c.clazzId,
-            clazzId: c.clazzId || c.classId,
-            title: c.title,
-          })),
-          options,
-        },
-      });
-      toast(`开始刷课（${picked.length} 门）`);
-      $('#log').textContent = '';
-      logSeen.clear();
-      await loadTasks();
-      await focusTask(r.taskId);
-      $('#taskCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (err) {
-      toast('提交失败：' + err.message, 3000);
-    }
+      await req('/api/tasks/brush', { method: 'POST', body: { accountId, refs, options } });
+      if (state.accountId !== accountId) return;
+      state.picked.clear();
+      renderCourses();
+      navigate('tasks');
+      await loadTasks(true);
+    } catch (err) { toast(`启动失败，${err.message}`); }
+    finally { $('#brushBtn').disabled = false; }
   }
 
-  async function loadTasks() {
-    try {
-      const r = await req(`/api/tasks${state.accountId ? `?accountId=${state.accountId}` : ''}`);
-      const running = (r.tasks || []).find((t) => ['running', 'paused', 'pending'].includes(t.status));
-      if (running) state.task = running;
-      renderTask();
-    } catch { /* 忽略 */ }
+  async function loadTasks(withLogs = false) {
+    const account = state.accountId;
+    const { tasks } = await req(`/api/tasks?accountId=${account}`);
+    if (state.accountId !== account) return;
+    state.task = tasks.find((t) => ['running', 'paused', 'pending'].includes(t.status)) || tasks[0] || null;
+    renderTask();
+    if (withLogs && state.task) {
+      const { task } = await req(`/api/tasks/${state.task.id}`);
+      if (task.id !== state.task?.id || task.accountId !== state.accountId) return;
+      $('#log').replaceChildren();
+      for (const l of task.logs) appendLog(l.msg, l.at);
+    }
   }
 
   function renderTask() {
     const t = state.task;
-    const card = $('#taskCard');
-    if (!t) { card.classList.add('hide'); return; }
-    card.classList.remove('hide');
-
-    const pct = Math.round(Number(t.progress?.percent) || 0);
-    $('#taskState').textContent = stateLabel[t.status] || t.status;
-    const dot = $('#taskDot');
-    dot.className = 'dot' + (t.status === 'running' ? ' blink' : t.status === 'paused' || t.status === 'pending' ? ' hollow' : '');
+    $('#taskEmpty').classList.toggle('hide', !!t);
+    $('#taskCard').classList.toggle('hide', !t);
+    $('#taskSignal').classList.toggle('hide', !isActive());
+    if (!t) return;
+    const pct = Math.round(t.progress?.percent || 0);
+    const labels = { pending: '排队中', running: '进行中', paused: '已暂停', done: '任务结束', stopped: '已停止', error: '运行出错' };
+    $('#taskState').textContent = labels[t.status] || t.status;
     $('#taskPct').textContent = `${pct}%`;
     $('#taskBar').style.width = `${pct}%`;
-    $('#taskCur').textContent = t.progress?.current || t.title || '';
-
-    const live = ['running', 'paused'].includes(t.status);
-    $('#pauseBtn').classList.toggle('hide', !live);
-    $('#stopBtn').classList.toggle('hide', !live);
+    let info = t.error || t.progress?.current || t.title;
+    if (t.status === 'done' && t.result) {
+      const results = t.result.results;
+      const confirmed = results.reduce((n, r) => n + (r.counter?.verified || 0), 0);
+      const unconfirmed = results.reduce((n, r) => n + (r.counter?.pending || 0) + (r.counter?.fail || 0), 0);
+      info = `已处理 ${results.length} 门课程，已确认 ${confirmed} 个课件`;
+      if (unconfirmed) info += `，${unconfirmed} 个课件未确认`;
+      if (t.result.errors.length) info += `，${t.result.errors.length} 门课程出错`;
+    }
+    $('#taskCur').textContent = info;
     const paused = t.status === 'paused';
+    $('.task-buttons').classList.toggle('hide', !isActive());
+    $('#pauseBtn').disabled = t.status === 'pending';
     $('#pauseText').textContent = paused ? '继续' : '暂停';
-    $('#pauseBtn').querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+    $('#pauseBtn use').setAttribute('href', paused ? '#i-play' : '#i-pause');
   }
 
-  async function togglePause() {
-    const t = state.task;
-    if (!t) return;
+  async function taskAction(action) {
+    if (!isActive()) return;
     try {
-      await req(`/api/tasks/${t.id}/${t.status === 'paused' ? 'resume' : 'pause'}`, { method: 'POST' });
-      toast(t.status === 'paused' ? '已继续' : '已暂停');
+      await req(`/api/tasks/${state.task.id}/${action}`, { method: 'POST' });
       await loadTasks();
-    } catch (err) {
-      toast('操作失败：' + err.message, 3000);
-    }
+    } catch (err) { toast(err.message); }
   }
 
-  async function stopTask() {
-    const t = state.task;
-    if (!t) return;
-    try {
-      await req(`/api/tasks/${t.id}/stop`, { method: 'POST' });
-      toast('已停止');
-      state.task = null;
+  function appendLog(message, at = Date.now(), level) {
+    if (!message) return;
+    const log = $('#log');
+    const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 60;
+    const item = document.createElement('div');
+    const status = message.replace(/失败\s*0(?!\d)|跳过(?:非课件|已完成)?\s*0(?!\d)/g, '');
+    item.className = level || (/失败|异常|错误/.test(status) ? 'err' : /⚠|暂停|跳过非课件节点/.test(status) ? 'warn' : /成功|通过|完毕/.test(status) ? 'ok' : 'info');
+    item.innerHTML = `<time>${formatTime(at)}</time><span>${esc(message)}</span>`;
+    log.append(item);
+    if (log.childElementCount > 600) log.firstElementChild.remove();
+    if (follow) log.scrollTop = log.scrollHeight;
+  }
+
+  function handleEvent(e) {
+    if (!state.accountId || e.taskId !== state.task?.id || !e.taskId) return;
+    if (e.type === 'log') appendLog(e.message, e.at);
+    if (e.type === 'task.progress') {
+      state.task.progress = { ...state.task.progress, ...e };
       renderTask();
-    } catch (err) {
-      toast('操作失败：' + err.message, 3000);
+    }
+    if (['task.start', 'task.done', 'task.error'].includes(e.type)) {
+      loadTasks().catch((err) => toast(err.message));
+      if (e.type === 'task.done') syncCourses();
     }
   }
 
-  /* ============================================================== 日志 */
-
-  function appendLog(line) {
-    if (!line) return;
-    const el = $('#log');
-    const cls = /✅|🎉|完成|成功/.test(line) ? 'ok'
-      : /❌|⚠️|失败|异常/.test(line) ? 'err'
-        : /⏸|⛔|跳过|停止|暂停/.test(line) ? 'warn' : 'info';
-    const span = document.createElement('span');
-    span.className = cls;
-    span.textContent = line + '\n';
-    el.appendChild(span);
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 70) el.scrollTop = el.scrollHeight;
+  async function boot() {
+    $('#appVersion').textContent = APP_VERSION;
+    applyTheme(localStorage.getItem('kosaki-elbow-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+    bindActions();
+    const { bus } = await getLocal();
+    bus.on('event', handleEvent);
+    const accountId = localStorage.getItem('accountId');
+    if (!accountId) return;
+    const { accounts } = await req('/api/accounts');
+    const current = accounts.find((a) => a.id === accountId);
+    if (!current) return;
+    const { domains } = await req(`/api/accounts/${accountId}/domains`);
+    if (domains.some((d) => d.loggedIn)) await enter(current);
   }
-
-  async function focusTask(taskId) {
-    try {
-      const r = await req(`/api/tasks/${taskId}`);
-      state.task = r.task;
-      renderTask();
-      for (const l of r.task.logs || []) {
-        const key = `${l.at}|${l.msg}`;
-        if (logSeen.has(key)) continue;
-        logSeen.add(key);
-        appendLog(l.msg);
-      }
-      if (logSeen.size > 4000) logSeen = new Set([...logSeen].slice(-2000));
-    } catch { /* 忽略 */ }
-  }
-
-  function handleEvent(data) {
-    if (data.type === 'log') { appendLog(data.line || data.message); return; }
-    if (['task.start', 'task.done', 'task.error', 'task.queued', 'task.paused', 'task.resumed'].includes(data.type)) {
-      loadTasks();
-      if (data.type === 'task.done') { toast('刷课完成', 2500); loadCourses(); }
-      if (data.type === 'task.paused') toast('已暂停', 1800);
-    }
-  }
-
-  async function connectEvents() {
-    try {
-      const { bus } = await getLocal();
-      bus.on('event', handleEvent);
-    } catch (err) {
-      toast('引擎加载失败：' + err.message, 5000);
-    }
-  }
-
-  boot();
+  boot().catch((err) => setLoginMsg(`初始化失败，${err.message}`, 'err'));
 })();

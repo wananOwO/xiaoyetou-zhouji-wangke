@@ -52,13 +52,17 @@ X-AI-Token: Bearer <access_token>
 
 ## 课程列表
 
-| 板块 | 请求 | 列表在哪 |
+| 板块 | 首次请求 | 会话 |
 |---|---|---|
-| spoc | `GET {spoc}/spoc/courseInfoStudent/myCourseListNew?pageNum=1&pageSize=100` | `rows`，分页读取 |
-| mooc | `GET {zjy2}/spoc/course/mooc/getMyCourseList?pageNum=1&pageSize=9999&selectType=0&courseType=0` | `rows`；列表使用 zjy2/SPOC access token |
-| resource | `GET {zyk}/teacher/courseInfoStudent/myCourseList?pageNum=1&pageSize=100` | `rows`，分页读取 |
+| spoc | `GET {spoc}/spoc/courseInfoStudent/myCourseList?pageNum=1&pageSize=100` | SPOC |
+| mooc | `GET {zjy2}/spoc/course/mooc/getMyCourseList?pageNum=1&pageSize=9999&selectType=0&courseType=0` | 优先 MOOC |
+| resource | `GET {zyk}/teacher/courseInfoStudent/myCourseList?pageNum=1&pageSize=9999` | 资源库 |
 
-课程列表按 `total` / `totalCount` 读取多页；未返回总数时持续翻页到空页。若接口响应不含可识别的课程数组、返回业务错误或重复同页，则将本次同步标记为失败，不会把旧课程清空。
+SPOC 优先使用原版的 `myCourseList`。首屏为空、找不到列表数组，或收到 404、405、410 时，再试同一路径下的 `myCourseListNew`。MOOC 列表位于 `zjy2`，首屏为空或收到 401 时，可使用同一账号在该域已有的 SPOC 会话重试。后续分页沿用首屏选定的接口和会话。
+
+列表支持 `rows`、`data.list`、`data.records` 等结构，优先读取非空数组及同层的分页信息。有 `total` 或 `totalCount` 时，提前遇到空页或重复页会报告该板块同步失败。没有总数时，读到不足一页的数据、空页或重复页即停止，保留已读到的课程。按课程、开课记录和班级组合去重，同一课程的不同班级可分别显示。
+
+登录探测成功后直接保存各板块的课程。再次登录和手动同步都按账号、板块更新缓存。成功返回空列表时清空该板块，失败时保留上次的数据。可用 `node scripts/build-core.mjs` 生成应用引擎，再运行 `node scripts/verify-course-sync.mjs` 和 `node scripts/verify-sync-cache.mjs` 离线验证。
 
 ⚠️ **SPOC 的三个 id 缺一不可**：`courseId` / `courseInfoId` / `classId`。
 提交时少一个，平台就报「课程不存在」。

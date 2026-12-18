@@ -24,7 +24,7 @@
   ],
   "scripts": {
     "test": "npm run verify",
-    "verify": "node scripts/build-core.mjs && node scripts/verify-runtime.mjs && node scripts/verify-fixes.mjs && node scripts/verify-course-sync.mjs && node scripts/audit-icons.mjs && node scripts/audit-app-icon.mjs && node scripts/e2e.mjs",
+    "verify": "node scripts/build-core.mjs && node scripts/verify-runtime.mjs && node scripts/verify-fixes.mjs && node scripts/verify-course-sync.mjs && node scripts/verify-sync-cache.mjs && node scripts/audit-icons.mjs && node scripts/audit-app-icon.mjs && node scripts/e2e.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
     "e2e": "node scripts/build-core.mjs && node scripts/e2e.mjs",
     "audit:icons": "node scripts/audit-icons.mjs",

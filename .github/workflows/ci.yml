@@ -30,6 +30,10 @@ jobs:
   apk:
     name: 出 APK
     runs-on: ubuntu-latest
+    env:
+      APP_ID: cn.kosaki.elbowstudy${{ github.ref_name == 'codex/course-library-050' && '.preview' || '' }}
+      VERSION_CODE: '50'
+      VERSION_NAME: '0.5.0'
     steps:
       - uses: actions/checkout@v4
 
@@ -60,6 +64,16 @@ jobs:
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
 
+      - name: 设置安装包名和版本
+        working-directory: mobile/android/app
+        run: |
+          # 仅修改生成工程的安装标识，保留 Java 包和 Gradle namespace。
+          sed -i -E \
+            -e "s/^([[:space:]]*applicationId) .*/\1 \"$APP_ID\"/" \
+            -e "s/^([[:space:]]*versionCode) .*/\1 $VERSION_CODE/" \
+            -e "s/^([[:space:]]*versionName) .*/\1 \"$VERSION_NAME\"/" build.gradle
+          sed -i 's/android:name="\.MainActivity"/android:name="cn.kosaki.elbowstudy.MainActivity"/' src/main/AndroidManifest.xml
+
       - name: 应用新品牌图标
         run: |
           node scripts/make-icons.mjs
@@ -75,6 +89,24 @@ jobs:
 
       - name: 重命名 APK
         run: mv mobile/android/app/build/outputs/apk/debug/app-debug.apk mobile/android/app/build/outputs/apk/debug/xiaoyetou-zhouji-wangke-debug.apk
+
+      - name: 核对签名、版本、启动入口和内置资源
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=mobile/android/app/build/outputs/apk/debug/xiaoyetou-zhouji-wangke-debug.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          badging=$("$tools/aapt" dump badging "$apk")
+          grep -F "package: name='$APP_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
+          grep -F "launchable-activity: name='cn.kosaki.elbowstudy.MainActivity'" <<< "$badging"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F "\"$APP_ID.fileprovider\""
+          find mobile/www -type f -print0 | while IFS= read -r -d '' src; do
+            asset="assets/public/${src#mobile/www/}"
+            unzip -p "$apk" "$asset" | cmp "$src" -
+            echo "已核对 $asset"
+          done
+          sha256sum "$apk"
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4

@@ -135,6 +135,18 @@ try {
   check('三个板块各自换了 access_token', Object.keys(localStore.db.accounts[0]?.session?.accessTokens || {}).length === 3);
   check('没有把密码存到本地', !JSON.stringify(localStore.db.accounts[0]).includes('demo123'));
 
+  // 在任何手动同步之前预览，确保登录时取得的已选课程就能直接使用。
+  const moocDb = platform.db.icve.mooc;
+  const previewPath = `/api/accounts/${accountId}/lessons?domain=mooc&courseId=M5001`;
+  const preview = await api('GET', previewPath);
+  const lessons = preview.body.lessons || [];
+  const audio = lessons.find((item) => item.title === 'Unit 1 听力练习');
+  check('登录后可以直接预览 MOOC 音频时长', preview.status === 200 && audio?.mediaType === '音频'
+    && audio.duration === 227 && audio.progress === 0, `${audio?.duration} 秒`);
+  check('预览包含两段视频和一段音频，排除测验和讨论',
+    lessons.length === 3 && lessons.filter((item) => item.mediaType === '视频').length === 2);
+  check('预览没有创建任务或写入学习记录', localStore.db.tasks.length === 0 && moocDb.done.size === 0);
+
   // loginToken 直接用（兜底路径）也要能接管
   const byLoginToken = await (await fetch(`${MOCK}/icve/sso/data/userLoginV2`, {
     method: 'POST',
@@ -227,6 +239,11 @@ try {
   const okDomains = [...new Set(results.filter((r) => (r.reported || 0) > 0).map((r) => r.domain))];
   check('三个板块都真的提交成功', okDomains.length === 3, `${results.length} 门课 · 提交 ${results.reduce((s, r) => s + (r.reported || 0), 0)} 条记录 · ${okDomains.join('/')}`);
   check('产生了逐课件日志', (bt.logs || []).length > 20, `${(bt.logs || []).length} 条`);
+  check('任务日志显示听力练习实际时长', (bt.logs || []).some((l) => /音频 · 03:47.*Unit 1 听力练习/.test(l.msg)));
+  check('模拟平台已记录听力练习完成', moocDb.done.has('MC5'));
+  const afterTask = await api('GET', previewPath);
+  check('回读音频已完成且时长不变', afterTask.body.lessons?.some((item) =>
+    item.mediaType === '音频' && item.duration === 227 && item.progress === 1));
 
   // 讨论默认关：没勾就不该发出去
   const spocDb = platform.db.icve.spoc;
@@ -255,11 +272,12 @@ try {
     replies.length >= topics.length && replies.every((r) => String(r.content || '').length > 0),
     replies.map((r) => `${r.replyId}:"${String(r.content).slice(0, 8)}…"`).join(' | '),
   );
-  const moocDb = platform.db.icve.mooc;
+  const mediaIds = moocDb.courses.flatMap((c) => c.cells)
+    .filter((cell) => ['视频', '音频'].includes(cell.fileType)).map((cell) => cell.id);
   check(
     'MOOC 的测验/讨论节点没被当成课件提交',
-    [...moocDb.done].every((id) => (moocDb.courses.flatMap((c) => c.cells).find((x) => x.id === id)?.fileType || '') === '视频'),
-    `${[...moocDb.done].length} 个课件已提交`,
+    moocDb.done.size === mediaIds.length && mediaIds.every((id) => moocDb.done.has(id)),
+    `${moocDb.done.size} 个音视频课件已提交`,
   );
 
   /* -------------------------------------- 数字教材已移除，不该再出现在任何地方 */
@@ -339,10 +357,11 @@ try {
     'web/aurora.css',
     'web/manifest.webmanifest',
     'web/icon.svg',
-    'web/assets/kosaki-bg.jpg',
+    'web/assets/coast.png',
     'web/assets/kosaki-icon.png',
-    'assets/kosaki-icon.svg',
-    'assets/kosaki-icon.png',
+    'assets/summer-icon.png',
+    'mobile/icons/store/icon-512.png',
+    'web/captcha.mjs',
     'web/engine-api.mjs',
     'web/core/index.mjs',
     'web/core/platforms/icve.mjs',
@@ -356,8 +375,11 @@ try {
   const html = fs.readFileSync(path.join(ROOT, 'web/index.html'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'web/app.js'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'web/aurora.css'), 'utf8');
-  const cssColors = () => css;
-  check('只有 登录页 + 主界面 两块', html.includes('id="loginPage"') && html.includes('id="appPage"'));
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  const hasIds = (...names) => names.every((name) => ids.includes(name));
+  const selectors = [...js.matchAll(/\$\(['"]#([\w-]+)/g)].map((m) => m[1]);
+  check('页面元素 ID 唯一，脚本绑定的元素均存在', new Set(ids).size === ids.length && selectors.length > 0 && hasIds(...selectors));
+  check('登录页和应用入口齐全', hasIds('loginPage', 'appPage', 'loginForm', 'loginMsg'));
   check(
     '登录是 App 内账号密码表单（滑块由官方组件弹出）',
     /id="username"/.test(html) && /id="password"/.test(html) && /id="loginBtn"/.test(html) && /id="captcha-host"/.test(html),
@@ -369,47 +391,63 @@ try {
     /initAliyunCaptcha/.test(js) && /o\.alicdn\.com\/captcha-frontend/.test(js) && /e7gyz100/.test(js),
     '滑一下就行，App 不猜轨迹',
   );
-  check('刷课参数只有 2 个滑块 + 2 个开关（只刷未完成 / 自动发讨论）', (html.match(/type="range"/g) || []).length === 2 && (html.match(/type="checkbox"/g) || []).length === 2);
-  check('刷课参数默认折叠', /<details[^>]*id="paramsCard"/.test(html) && !/<details[^>]*id="paramsCard"[^>]*open/.test(html));
-  check('我的课程默认折叠', /<details[^>]*id="coursesCard"/.test(html) && !/<details[^>]*id="coursesCard"[^>]*open/.test(html));
-  check('折叠标题上有摘要（门数 / 未完成 / 整体进度）', /id="coursesStat"/.test(html) && /门 · 未完成/.test(js));
+  check('提交登录表单并可切换密码可见性', hasIds('reveal') && /#loginForm.+addEventListener\('submit'/.test(js) && /#password.+\.type = hidden/.test(js));
+  const nav = html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
+  const pages = ['courses', 'tasks', 'settings'];
+  check('主导航可切换课程、任务和设置三个页面', pages.every((p) => nav.includes(`data-go="${p}"`) && hasIds(`${p}Page`))
+    && /navigate\(btn\.dataset\.go\)/.test(js) && /aria-current/.test(js));
+  check('默认进入课程页，其余页面初始隐藏', /id="coursesPage" class="page"/.test(html)
+    && ['tasksPage', 'settingsPage'].every((id) => html.includes(`id="${id}" class="page hide"`)) && /navigate\('courses'\)/.test(js));
+  check('课程页展示总门数、待完成数和平均进度', hasIds('courseCount', 'todoCount', 'overallProgress') && /class="panorama"/.test(html) && /\.panorama\b/.test(css));
+  check('设置页提供两组滑块和两个开关', hasIds('speed', 'tickSeconds', 'onlyIncomplete', 'autoDiscuss')
+    && (html.match(/type="range"/g) || []).length === 2 && (html.match(/type="checkbox"/g) || []).length === 2);
   check('讨论默认不勾（要用户自己选）', /id="autoDiscuss"[^>]*type="checkbox"/.test(html) && !/id="autoDiscuss"[^>]*checked/.test(html));
   check('讨论内容框默认隐藏', /id="discussBox"[^>]*class="[^"]*hide/.test(html));
-  check('课程行只有名字 + 进度（不显示平台给不准的章节数）', /course-pct num/.test(js) && !/course-meta|章节数|章<|lessonCount/.test(js));
-  check('课程能搜、能一键选未完成、列表内部滚动', /id="courseSearch"/.test(html) && /id="pickIncomplete"/.test(html) && /\.courses\s*\{[^}]*max-height/.test(css));
+  check('课程行展示标题、教师、班级和进度，按开课记录和班级区分', /course-pct num/.test(js)
+    && /course-title/.test(js) && /c\.teacher, c\.className/.test(js) && /keyOf = .*courseInfoId.*classId/.test(js) && !/lessonCount/.test(js));
+  check('支持搜索、按来源筛选、批量选未完成课程及清空选择', hasIds('courseSearch', 'domainFilter', 'pickIncomplete', 'pickClear')
+    && /visibleCourses\(\).*percent < 100/.test(js) && /state\.domain = chip\.dataset\.domain/.test(js) && /\.courses\b/.test(css));
+  check('勾选课程后显示操作栏，预览不会改变选中状态', hasIds('selection', 'pickedInfo', 'brushBtn') && /\.selection\b/.test(css)
+    && /#selection.*toggle\('hide', n === 0\)/.test(js) && /closest\('\.preview'\).*openLessons\(course\).*return/.test(js));
+  check('课件预览支持音频时长、未知值和关闭后忽略旧请求', hasIds('lessonSheet', 'lessonTitle', 'lessonList', 'closeLessons')
+    && /<dialog\b[^>]*id="lessonSheet"/.test(html) && /accountUrl\('lessons'\)/.test(js)
+    && /mediaType === '音频'/.test(js) && /durationText\(l\.duration\)/.test(js) && /时长未知/.test(js) && /seq !== lessonRequest/.test(js));
+  check('同步中禁用按钮，失败时展示缓存和重新登录入口', hasIds('syncBtn', 'syncStatus') && /#syncBtn.*disabled = state\.syncing/.test(js)
+    && /sync\.retained/.test(js) && /tokenExpired/.test(js) && /重新登录/.test(js) && /部分同步成功/.test(js));
+  check('切换账号清空选课和搜索，忽略上一个账号的响应', hasIds('switchAccount') && /state\.picked\.clear\(\)/.test(js)
+    && /#courseSearch.*value = ''/.test(js) && /account !== state\.accountId/.test(js));
+  check('任务页显示进度、暂停与继续、停止及未确认的结果', hasIds('taskEmpty', 'taskState', 'taskPct', 'taskBar', 'taskSignal', 'pauseBtn', 'stopBtn')
+    && /'resume' : 'pause'/.test(js) && /taskAction\('stop'\)/.test(js) && /课件未确认/.test(js));
+  check('任务页仅接收当前任务事件，日志数量有上限', /e\.taskId !== state\.task\?\.id/.test(js) && /childElementCount > \d+/.test(js) && /firstElementChild\.remove/.test(js));
   check('界面显示版本号（好确认装的是不是新包）', /id="appVersion"/.test(html) && /APP_VERSION = 'v/.test(js));
-  check('昼夜主题切换已接入', /themeToggle/.test(html) && /applyTheme/.test(js) && /data-theme/.test(css));
-  check('背景视差与玻璃氛围层已接入', /scene-bg/.test(html) && /kosaki-bg\.jpg/.test(css) && /pointermove/.test(js));
-  check('小咲品牌素材已接入 APK launcher 图标生成', /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'scripts/make-icons.mjs'), 'utf8')) && fs.existsSync(path.join(ROOT, 'mobile/icons/res/mipmap-xxxhdpi/ic_launcher.png')));
-  check('同步按钮不会顺带把折叠面板切了', /preventDefault\(\)/.test(js) && /stopPropagation\(\)/.test(js));
-  const iconUses = (html.match(/<use href="#i-/g) || []).length;
-  check('图标全部是内联 SVG（无图标字体/外部库）', iconUses >= 7, `${iconUses} 处引用`);
+  check('登录和主界面支持昼夜主题，保存用户选择', hasIds('themeToggle', 'themeToggleLogin') && /applyTheme/.test(js)
+    && /prefers-color-scheme: dark/.test(js) && /localStorage\.setItem\('kosaki-elbow-theme'/.test(js)
+    && /:root\b/.test(css) && /\[data-theme="dark"\]/.test(css));
+  check('海岸插画与响应式布局已接入', /coast\.png/.test(css) && /\.page\b/.test(css) && /@media\b/.test(css) && /viewport-fit=cover/.test(html));
+  check('Android 从新素材生成多密度启动图标', /summer-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'scripts/make-icons.mjs'), 'utf8'))
+    && ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'].every((dpi) =>
+      ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'].every((name) =>
+        fs.existsSync(path.join(ROOT, 'mobile/icons/res', `mipmap-${dpi}`, name)))));
+  const iconUses = [...html.matchAll(/<use href="#(i-[\w-]+)"/g)].map((m) => m[1]);
+  const symbols = new Set([...html.matchAll(/<symbol id="(i-[\w-]+)"/g)].map((m) => m[1]));
+  check('导航、课件和表单使用本地 SVG，所有引用均有图形定义', iconUses.length >= 15
+    && [...iconUses, 'i-audio', 'i-book', 'i-leaf', 'i-monitor', 'i-eye', 'i-sun'].every((id) => symbols.has(id)), `${symbols.size} 个图标`);
   check(
     '没有外链资源（字体 / CDN 都没引）',
-    !/(cdn|unpkg|jsdelivr|googleapis)\./i.test(html) && !/@import/.test(css),
+    !/(?:src|href)=["'](?:https?:)?\/\//i.test(html) && !/@import|url\(\s*["']?(?:https?:)?\/\//i.test(css),
   );
-  {
-    // 单色检查：把 CSS 里所有 #rrggbb 拿出来，非灰的只允许有错误色
-    const hexes = [...new Set((css.match(/#[0-9a-f]{6}/gi) || []).map((h) => h.toLowerCase()))];
-    const colored = hexes.filter((h) => {
-      const r = h.slice(1, 3);
-      const g = h.slice(3, 5);
-      const b = h.slice(5, 7);
-      return !(r === g && g === b);
-    });
-    check('配色使用昼夜双主题蓝紫系统', /data-theme="light"/.test(css) && /--accent:\s*#a8c9ff/i.test(css) && colored.length >= 4, `${colored.length} 个主题色`);
-  }
-  check('没有外部资源引用', !/(https?:)?\/\/(cdn|unpkg|jsdelivr|fonts)\./i.test(html) && !/@import/.test(css));
-  check('没有平台下拉 / 服务器模式 / 账号密码表单', !/id="platform"|serverUrl|cookieInputs|modePick/.test(html));
+  check('没有平台下拉、服务器模式或手填 Cookie 入口', !/id="platform"|serverUrl|cookieInputs|modePick/.test(html));
   check('没有签到 / 改签入口', !/签到|改签|signin/i.test(html) && !/签到|改签|signin/i.test(js));
-  check('日志在主界面上', html.indexOf('id="log"') > html.indexOf('id="appPage"'));
+  check('日志在任务页，支持清空', hasIds('clearLog', 'log') && /id="tasksPage"[\s\S]*id="log"[\s\S]*id="settingsPage"/.test(html));
   check('app.js 不引用网络层', !/serverBase|EventSource|savedServer|appMode/.test(js));
   check('登录走「账号密码 + 官方滑块」', /\/api\/login\/password/.test(js) && /captchaVerifyParam/.test(js));
   check('app.js 与 index.html 的登录结构对得上', /loginBtn/.test(js) && /captcha-host/.test(js) && !/loginFrame|sliderModal/.test(js));
-  check('全新响应式玻璃界面已接入', /login-visual/.test(css) && /workspace-grid/.test(css) && /overview-grid/.test(html));
-  check('登录表单有样式', /\.field input/.test(css) && /\.login-card/.test(css));
+  check('登录表单和账号密码框有样式', /\.field input/.test(css) && /\.login-form\b/.test(css));
   check('验证码每次登录前后重置', /discardCaptcha\(\)/.test(js) && /captcha-host/.test(js));
-  check('PWA 与 Android 图标都使用背景图裁切头像', /kosaki-icon\.png/.test(html) && /kosaki-icon\.png/.test(fs.readFileSync(path.join(ROOT, 'web/manifest.webmanifest'), 'utf8')) && fs.existsSync(path.join(ROOT, 'web/assets/kosaki-icon.png')));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/manifest.webmanifest'), 'utf8'));
+  check('PWA 和应用头像使用同一份 512 像素图标', /kosaki-icon\.png/.test(html)
+    && manifest.icons.some((icon) => icon.src === '/assets/kosaki-icon.png' && icon.sizes === '512x512')
+    && fs.readFileSync(path.join(ROOT, 'web/assets/kosaki-icon.png')).equals(fs.readFileSync(path.join(ROOT, 'mobile/icons/store/icon-512.png'))));
   check('没有内嵌页面残留样式', !/\.frame-wrap/.test(css));
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'mobile/capacitor.config.json'), 'utf8'));
   check('Capacitor 已开原生 HTTP（绕过 CORS）', cfg.plugins?.CapacitorHttp?.enabled === true);

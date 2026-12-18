@@ -280,9 +280,14 @@ export async function brushCourse({ adapter, ref, options = {}, ctx }) {
 export async function brushCourses({ adapter, refs, options = {}, ctx }) {
   const results = [];
   const errors = [];
-  for (const ref of refs) {
+  for (const [index, ref] of refs.entries()) {
+    const progress = (p) => ctx.onProgress?.({
+      ...p, total: refs.length, done: index + Number(p.percent === 100),
+      percent: pct(index + (p.percent || 0) / 100, refs.length),
+    });
+    progress({ current: `正在处理《${ref.title || ref.courseId}》`, percent: 0 });
     try {
-      results.push(await brushCourse({ adapter, ref, options, ctx }));
+      results.push(await brushCourse({ adapter, ref, options, ctx: { ...ctx, onProgress: progress } }));
     } catch (err) {
       if (err?.name === 'AbortError' || /aborted|中止|stopped/i.test(String(err?.message))) throw err;
       ctx.report?.(`❌ ${ref.title || ref.courseId} 处理失败：${err.message}`);

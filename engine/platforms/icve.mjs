@@ -38,7 +38,7 @@ export const PROGRESS_KIND = {
 
 /** SPOC 那一套接口形状（资源库/数字教程沿用同一形状，但路径未实测） */
 const SPOC_SHAPE = {
-  COURSES: '/spoc/courseInfoStudent/myCourseListNew',
+  COURSES: '/spoc/courseInfoStudent/myCourseList',
   TREE: '/spoc/courseDesign/study/record',
   REPORT: '/spoc/studyRecord/update',
   DISCUSS_LIST: '/spoc/courseInfoDiscuss/list',
@@ -67,7 +67,7 @@ export const DOMAIN_SPECS = {
     passLoginUrl: 'https://zjy2.icve.com.cn/prod-api/auth/passLogin',
     loginUrl: env.ICVE_SPOC_LOGIN_URL || 'https://zjyw.icve.com.cn/#/loginPage?businessSource=2',
     progressKind: PROGRESS_KIND.RECORD,
-    ep: { ...SPOC_SHAPE },
+    ep: { ...SPOC_SHAPE, COURSES_NEW: '/spoc/courseInfoStudent/myCourseListNew' },
     query: { COURSES: { pageNum: 1, pageSize: 100 } },
   },
 
@@ -79,7 +79,6 @@ export const DOMAIN_SPECS = {
     origin: 'https://ai.icve.com.cn',
     baseUrl: env.ICVE_MOOC_BASE || 'https://ai.icve.com.cn/prod-api',
     listBaseUrl: ZJY2,                                     // 课程列表在 zjy2
-    listTokenDomain: 'spoc',                               // zjy2 列表接口要用 zjy2/SPOC 域的会话
     passLoginUrl: 'https://ai.icve.com.cn/prod-api/auth/passLogin',
     passLoginFallback: 'https://mooc.icve.com.cn/prod-api/auth/passLogin',
     loginUrl: env.ICVE_MOOC_LOGIN_URL || 'https://mooc.icve.com.cn/#/loginPage',
@@ -105,7 +104,7 @@ export const DOMAIN_SPECS = {
       ...SPOC_SHAPE,
       COURSES: env.ICVE_EP_RES_COURSES || '/teacher/courseInfoStudent/myCourseList',
     },
-    query: { COURSES: { pageNum: 1, pageSize: 100 } },
+    query: { COURSES: { pageNum: 1, pageSize: 9999 } },
     unverified: ['TREE', 'REPORT', 'DISCUSS_LIST', 'DISCUSS_REPLY'],
   },
 };
@@ -156,26 +155,39 @@ function decodeJwt(token) {
 const ARRAY_FIELDS = ['rows', 'list', 'records', 'courseList', 'courseInfoList', 'courseRecords'];
 const WRAPPER_FIELDS = ['data', 'result', 'page', 'payload'];
 
+function pageNumber(node, ...fields) {
+  for (const key of fields) {
+    const value = node[key];
+    if (value != null && /^\d+$/.test(String(value).trim())) return Number(value);
+  }
+  return null;
+}
+
 /** API 返回层级会因板块不同而变化；优先选非空课程数组，避免空外层覆盖有效内层数据。 */
 function findArray(root) {
   const visited = new Set();
   let empty = null;
-  const visit = (node, depth = 0) => {
+  const visit = (node, depth = 0, parent = {}) => {
     if (depth > 6 || node == null) return null;
     if (Array.isArray(node)) {
-      if (node.length) return { rows: node, found: true };
-      empty ||= { rows: node, found: true };
+      if (node.length) return { rows: node, found: true, ...parent };
+      empty ||= { rows: node, found: true, ...parent };
       return null;
     }
     if (typeof node !== 'object' || visited.has(node)) return null;
     visited.add(node);
+    // 与列表同层的分页信息优先。例如外层 rows: [], total: 0，内层 data.list 仍有课。
+    const paging = {
+      total: pageNumber(node, 'total', 'totalCount', 'totalRecords', 'recordsTotal') ?? parent.total,
+      pageSize: pageNumber(node, 'pageSize', 'size') || parent.pageSize,
+    };
     for (const field of ARRAY_FIELDS) {
       if (!Array.isArray(node[field])) continue;
-      if (node[field].length) return { rows: node[field], found: true };
-      empty ||= { rows: node[field], found: true };
+      if (node[field].length) return { rows: node[field], found: true, ...paging };
+      empty ||= { rows: node[field], found: true, ...paging };
     }
     for (const field of WRAPPER_FIELDS) {
-      const found = visit(node[field], depth + 1);
+      const found = visit(node[field], depth + 1, paging);
       if (found) return found;
     }
     return null;
@@ -187,22 +199,11 @@ function pickArray(root) {
   return findArray(root).rows;
 }
 
-function responseTotal(root) {
-  const visited = new Set();
-  const visit = (node, depth = 0) => {
-    if (!node || typeof node !== 'object' || Array.isArray(node) || depth > 6 || visited.has(node)) return null;
-    visited.add(node);
-    for (const field of ['total', 'totalCount', 'totalRecords', 'recordsTotal']) {
-      const value = Number(node[field]);
-      if (Number.isFinite(value) && value >= 0) return value;
-    }
-    for (const field of WRAPPER_FIELDS) {
-      const value = visit(node[field], depth + 1);
-      if (value !== null) return value;
-    }
-    return null;
-  };
-  return visit(root);
+function courseFailure(err) {
+  const error = String(err?.message || err);
+  return err?.tokenExpired || err?.status === 401 || err?.status === 403
+    ? { error, tokenExpired: true }
+    : { error };
 }
 
 const str = (node, ...fields) => {
@@ -219,18 +220,48 @@ const num = (node, fallback, ...fields) => {
   return Number.isFinite(n) ? Math.round(n) : fallback;
 };
 
+function durationValue(value, milliseconds) {
+  if (typeof value !== 'number' && typeof value !== 'string') return 0;
+  const text = String(value).trim();
+  let seconds;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    seconds = Number(text) / (milliseconds ? 1000 : 1);
+  } else {
+    // m:ss 或 h:mm:ss，只有最后的秒数可以带小数。
+    if (milliseconds || !/^\d+(?::[0-5]?\d){1,2}(?:\.\d+)?$/.test(text)) return 0;
+    seconds = text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  }
+  if (seconds <= 0 || !Number.isSafeInteger(Math.round(seconds))) return 0;
+  return Math.max(1, Math.round(seconds));
+}
+
+const AUDIO_FIELDS = ['audioTime', 'audioDuration', 'voiceTime', 'voiceDuration', 'audioDurationMs'];
+const AUDIO_FORMATS = ['MP3', 'M4A', 'AAC', 'FLAC', 'WAV', 'WMA', 'OGG', 'OPUS', 'AMR'];
+
+// 优先使用明确标注的媒体时长。studyTime / playTime 可能只是用户的累计学习时间或播放位置。
 export function mediaDurationSeconds(node, fallback = 0) {
-  for (const field of ['videoTime', 'audioTime', 'voiceTime', 'duration', 'audioDuration', 'voiceDuration', 'playTime', 'studyTime']) {
-    const value = node?.[field];
-    if (value === undefined || value === null || String(value).trim() === '') continue;
-    const text = String(value).trim();
-    const parts = text.split(':');
-    const parsed = parts.length > 1 && parts.length <= 3 && parts.every((part) => /^\d+(?:\.\d+)?$/.test(part))
-      ? parts.reduce((total, part) => total * 60 + Number(part), 0)
-      : Number(text);
-    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+  const sources = [node, node?.audioInfo, node?.mediaInfo, node?.fileInfo, node?.resourceInfo];
+  for (const field of [...AUDIO_FIELDS, 'videoTime', 'videoDuration', 'durationSeconds', 'durationMs', 'duration']) {
+    for (const source of sources) {
+      const seconds = durationValue(source?.[field], field.endsWith('Ms'));
+      if (seconds) return seconds;
+    }
   }
   return fallback;
+}
+
+function isAudio(item, type) {
+  return AUDIO_FORMATS.includes(type) || /音频|语音|^audio/i.test(type)
+    || item.audioInfo || AUDIO_FIELDS.some((field) => durationValue(item[field], field.endsWith('Ms')));
+}
+
+function mediaLabel(item, type) {
+  if (!isAudio(item, type)) return type;
+  const seconds = mediaDurationSeconds(item);
+  if (!seconds) return '音频 · 时长未知';
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return `音频 · ${parts.map((part) => String(part).padStart(2, '0')).join(':')}`;
 }
 
 export class IcveAdapter extends BaseAdapter {
@@ -346,7 +377,7 @@ export class IcveAdapter extends BaseAdapter {
     if (!cfg?.listBaseUrl || cfg.listBaseUrl === cfg.baseUrl) return this.client(domain);
     const key = `${domain}:list`;
     if (!this.clients.has(key)) {
-      const token = this.tokenOf(cfg.listTokenDomain || domain);
+      const token = this.tokenOf(domain);
       this.clients.set(key, new HttpClient({
         baseUrl: cfg.listBaseUrl,
         jar: CookieJar.fromJSON(this.account.session?.domains?.[domain]?.jar),
@@ -398,12 +429,15 @@ export class IcveAdapter extends BaseAdapter {
     if (typeof data === 'object') {
       const code = Number(data.code ?? 200);
       if (code === 401 || code === 403) {
-        const err = new Error(`${label}：${data.msg || '登录已失效'}`);
+        const err = new Error(`${label}：${data.msg || data.message || '登录已失效'}`);
         err.tokenExpired = true;
+        err.status = code;
         throw err;
       }
       if ((Number.isFinite(code) && code >= 400) || data.success === false) {
-        throw new Error(`${label}：${data.msg || data.message || `接口返回 ${code}`}`);
+        const err = new Error(`${label}：${data.msg || data.message || `接口返回 ${code}`}`);
+        err.status = code;
+        throw err;
       }
     }
     return data;
@@ -593,10 +627,11 @@ export class IcveAdapter extends BaseAdapter {
   /** 真实课程对象：SPOC 的 courseId/courseInfoId/classId 三个都要，缺一个提交就失败 */
   #mapCourse(item, domain) {
     const cfg = this.cfg(domain);
-    const courseId = str(item, 'courseId', 'moocCourseId', 'courseCode', 'resourceCourseId', 'id');
-    let courseInfoId = str(item, 'courseInfoId', 'moocCourseInfoId', 'courseOpenId', 'resourceCourseInfoId', 'id');
-    if (cfg.shape === 'mooc' && !courseInfoId) courseInfoId = str(item, 'id');
-    const classId = str(item, 'classId', 'openClassId', 'teachClassId');
+    const courseId = str(item, 'courseId', 'moocCourseId', 'courseCode', 'resourceCourseId')
+      || str(item.courseInfo, 'courseId') || str(item.course, 'courseId', 'id') || str(item, 'id');
+    const courseInfoId = str(item, 'courseInfoId', 'moocCourseInfoId', 'courseOpenId', 'resourceCourseInfoId')
+      || str(item.courseInfo, 'courseInfoId', 'id') || str(item, 'id');
+    const classId = str(item, 'classId', 'clazzId', 'openClassId', 'teachClassId') || str(item.classInfo, 'classId', 'id');
     const title =
       str(item, 'courseName', 'courseInfoName', 'courseTitle', 'moocCourseName', 'name', 'title', 'resourceName') ||
       str(item.courseInfo || {}, 'courseName', 'name', 'title') ||
@@ -629,50 +664,73 @@ export class IcveAdapter extends BaseAdapter {
   async listCourses({ domain = null } = {}) {
     const d = domain || this.primaryDomain;
     const cfg = this.cfg(d);
-    if (!cfg.ep.COURSES) {
-      // 没有课程列表路径就直说，不猜一个路径糊出个「0 门课」
-      throw new Error(`${cfg.label} 的课程列表路径还没校准`);
-    }
-    const baseQuery = cfg.query?.COURSES || { pageNum: 1, pageSize: 100 };
-    const all = [];
-    const seen = new Set();
-    const pageFingerprints = new Set();
-    let rawCount = 0;
-
-    for (let pageNum = 1; pageNum <= 100; pageNum++) {
-      const data = await this.listClient(d).get(cfg.ep.COURSES, {
-        query: { ...baseQuery, pageNum },
-      });
+    if (!cfg.ep.COURSES) throw new Error(`${cfg.label} 的课程列表路径还没校准`);
+    const query = cfg.query?.COURSES || { pageSize: 100 };
+    let client = this.listClient(d);
+    let endpoint = cfg.ep.COURSES;
+    const read = async (pageNum) => {
+      const data = await client.get(endpoint, { query: { ...query, pageNum } });
       this.#assertOk(data, `${cfg.label} 课程列表`);
       const page = findArray(data);
-      if (!page.found) throw new Error(`${cfg.label} 课程列表：响应中没有可识别的课程数组`);
-      const rows = page.rows;
-      if (!rows.length) return all.map((x) => this.#mapCourse(x, d));
-
-      const fingerprint = rows.map((item) => {
-        const mapped = this.#mapCourse(item, d);
-        return mapped.courseInfoId || mapped.courseId || mapped.classId
-          ? `${mapped.courseInfoId}|${mapped.courseId}|${mapped.classId}`
-          : JSON.stringify(item);
-      }).sort().join('\n');
-      if (pageFingerprints.has(fingerprint)) {
-        throw new Error(`${cfg.label} 课程列表：第 ${pageNum} 页与前页重复，已停止以免保存不完整列表`);
+      if (!page.found) {
+        const err = new Error(`${cfg.label} 课程列表：响应中没有可识别的课程数组`);
+        err.invalidList = true;
+        throw err;
       }
-      pageFingerprints.add(fingerprint);
+      return page;
+    };
 
-      rawCount += rows.length;
-      for (const item of rows) {
-        const mapped = this.#mapCourse(item, d);
-        const key = mapped.courseInfoId || mapped.courseId || mapped.classId
-          ? `${mapped.courseInfoId}|${mapped.courseId}|${mapped.classId}`
-          : JSON.stringify(item);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        all.push(item);
+    // 只在第一页选接口和会话。后续页固定使用同一来源，避免把两套列表拼在一起。
+    const spocFallback = d === 'spoc' && endpoint === SPOC_SHAPE.COURSES && cfg.ep.COURSES_NEW;
+    const moocFallback = d === 'mooc' && cfg.listBaseUrl === this.cfg('spoc').baseUrl
+      && this.accessTokens.spoc && this.accessTokens.spoc !== this.tokenOf(d);
+    let first;
+    try {
+      first = await read(1);
+    } catch (err) {
+      const moved = err.invalidList || [404, 405, 410].includes(err.status);
+      if (!(spocFallback && moved) && !(moocFallback && err.status === 401)) throw err;
+    }
+    if (!first?.rows.length && (spocFallback || moocFallback)) {
+      const reportedTotal = first?.total;
+      if (spocFallback) endpoint = spocFallback;
+      else client = this.client('spoc'); // MOOC 列表在 zjy2，部分会话只认这个域的 token
+      try {
+        first = await read(1);
+      } catch (err) {
+        // 原接口明确返回空列表且兼容接口不存在，仍视为空列表。
+        if (first && !first.total && [404, 405, 410].includes(err.status)) return [];
+        throw err;
       }
+      if (reportedTotal > 0 && !first.rows.length) {
+        throw new Error(`${cfg.label} 课程列表：平台返回 ${reportedTotal} 门，但课程列表为空`);
+      }
+    }
 
-      const total = responseTotal(data);
-      if (total !== null && rawCount >= total) return all.map((x) => this.#mapCourse(x, d));
+    const courses = new Map();
+    let received = 0;
+    let total = first.total;
+    for (let pageNum = 1; pageNum <= 100; pageNum++) {
+      const page = pageNum === 1 ? first : await read(pageNum);
+      total ??= page.total;
+      const before = courses.size;
+      for (const row of page.rows) {
+        if (!row || typeof row !== 'object') throw new Error(`${cfg.label} 课程列表：课程数据格式异常`);
+        const course = this.#mapCourse(row, d);
+        if (!course.courseId) throw new Error(`${cfg.label} 课程列表：缺少课程编号`);
+        const key = JSON.stringify([course.courseInfoId, course.courseId, course.classId]);
+        if (!courses.has(key)) courses.set(key, course);
+      }
+      const noMore = courses.size === before;
+      // total 统计的是服务器返回的行数，可能含同一班级的重复记录。
+      if (!noMore) received += page.rows.length;
+      if (total != null) {
+        if (received >= total) return [...courses.values()];
+        if (noMore) throw new Error(`${cfg.label} 课程列表：第 ${pageNum} 页为空或重复，仅获取 ${received}/${total} 门`);
+      } else if (noMore || page.rows.length < (page.pageSize || query.pageSize)) {
+        // 旧接口可能没有 total，甚至会忽略 pageNum、始终返回同一页。
+        return [...courses.values()];
+      }
     }
     throw new Error(`${cfg.label} 课程列表：超过 100 页，已停止以免保存不完整列表`);
   }
@@ -688,8 +746,9 @@ export class IcveAdapter extends BaseAdapter {
         byDomain[d] = { domain: d, label: this.cfg(d).label, progressKind: this.cfg(d).progressKind, list };
         courses.push(...list);
       } catch (err) {
-        byDomain[d] = { domain: d, label: this.cfg(d).label, list: [], error: String(err?.message || err) };
-        errors.push({ domain: d, error: String(err?.message || err) });
+        const failure = courseFailure(err);
+        byDomain[d] = { domain: d, label: this.cfg(d).label, list: [], ...failure };
+        errors.push({ domain: d, ...failure });
       }
     }
     return { byDomain, courses, errors };
@@ -740,7 +799,7 @@ export class IcveAdapter extends BaseAdapter {
         await stop();
         index++;
         const id = str(item, 'id', 'sourceId', 'coursewareId');
-        const type = this.#resourceType(item);
+        const type = mediaLabel(item, this.#resourceType(item));
         const name = this.#resourceName(item, id);
         counter.total++;
         if (completedIds.has(id)) { counter.completed++; continue; }
@@ -771,7 +830,7 @@ export class IcveAdapter extends BaseAdapter {
       for (const item of items) {
         await stop();
         const id = str(item, 'id', 'sourceId', 'coursewareId');
-        const type = this.#resourceType(item);
+        const type = mediaLabel(item, this.#resourceType(item));
         const name = this.#resourceName(item, id);
         counter.total++;
         if (this.#isSpocComplete(item)) { counter.completed++; continue; }
@@ -857,7 +916,9 @@ export class IcveAdapter extends BaseAdapter {
   async #moocLeaves({ courseId, courseInfoId, domain }) {
     const ep = this.ep(domain);
     const client = this.client(domain);
-    const designs = pickArray(await client.get(ep.DESIGN_LIST, { query: { courseInfoId, courseId } }));
+    const designData = await client.get(ep.DESIGN_LIST, { query: { courseInfoId, courseId } });
+    this.#assertOk(designData, 'MOOC 章节列表');
+    const designs = pickArray(designData);
     const leaves = [];
     const collect = (node, parentId) => {
       const children = Array.isArray(node.children) ? node.children : [];
@@ -868,10 +929,11 @@ export class IcveAdapter extends BaseAdapter {
       leaves.push({ ...node, parentId });
     };
     for (const design of designs) {
-      const cells = pickArray(await client.get(ep.CELL_LIST, {
+      const cellData = await client.get(ep.CELL_LIST, {
         query: { courseInfoId, courseId, parentId: str(design, 'id') },
-      }));
-      for (const cell of cells) collect(cell, str(design, 'id'));
+      });
+      this.#assertOk(cellData, 'MOOC 课件列表');
+      for (const cell of pickArray(cellData)) collect(cell, str(design, 'id'));
     }
     return leaves;
   }
@@ -887,7 +949,7 @@ export class IcveAdapter extends BaseAdapter {
 
   /** 课件类型：优先看文件名后缀，其次看 fileType */
   #resourceType(item) {
-    const KNOWN = ['ZIP', 'RAR', '7Z', 'TXT', 'PPT', 'PPTX', 'DOC', 'DOCX', 'PDF', 'XLS', 'XLSX', 'MP3', 'MP4', 'AVI', 'MOV', 'WMV', 'HTML', 'HTM', 'JPG', 'JPEG', 'PNG', 'GIF'];
+    const KNOWN = ['ZIP', 'RAR', '7Z', 'TXT', 'PPT', 'PPTX', 'DOC', 'DOCX', 'PDF', 'XLS', 'XLSX', ...AUDIO_FORMATS, 'MP4', 'AVI', 'MOV', 'WMV', 'HTML', 'HTM', 'JPG', 'JPEG', 'PNG', 'GIF'];
     for (const field of ['fileName', 'name', 'title', 'url', 'fileUrl', 'filePath']) {
       const m = /\.([a-zA-Z0-9]{1,8})(?:[?#].*)?$/.exec(str(item, field));
       if (m && KNOWN.includes(m[1].toUpperCase())) return m[1].toUpperCase();
@@ -1079,30 +1141,17 @@ export class IcveAdapter extends BaseAdapter {
     const cfg = this.cfg(d);
     const req = { courseId, courseInfoId: courseInfoId || courseId, classId, domain: d };
 
-    if (cfg.shape === 'mooc') {
-      const completed = await this.#moocCompletedIds(req).catch(() => new Set());
-      const leaves = await this.#moocLeaves(req);
-      const lessons = leaves.filter((i) => !this.#shouldSkipMooc(i)).map((i) => ({
-        lessonId: str(i, 'id', 'sourceId', 'coursewareId'),
-        title: this.#resourceName(i, str(i, 'id')),
-        kind: PROGRESS_KIND.RECORD,
-        duration: mediaDurationSeconds(i, 1200),
-        totalPages: 0,
-        progress: completed.has(str(i, 'id')) ? 1 : 0,
-        required: true,
-        raw: i,
-      })).filter((l) => l.lessonId);
-      return { courseId, ...req, domainLabel: cfg.label, progressKind: cfg.progressKind, lessons, raw: { clazzId: classId } };
-    }
-
-    const items = await this.#spocItems(req);
+    const mooc = cfg.shape === 'mooc';
+    const completed = mooc ? await this.#moocCompletedIds(req).catch(() => new Set()) : null;
+    const items = mooc ? (await this.#moocLeaves(req)).filter((i) => !this.#shouldSkipMooc(i)) : await this.#spocItems(req);
     const lessons = items.map((i) => ({
       lessonId: str(i, 'id', 'sourceId', 'coursewareId'),
       title: this.#resourceName(i, str(i, 'id')),
       kind: PROGRESS_KIND.RECORD,
-      duration: 0,
+      mediaType: isAudio(i, this.#resourceType(i)) ? '音频' : this.#resourceType(i),
+      duration: mediaDurationSeconds(i),
       totalPages: 0,
-      progress: this.#isSpocComplete(i) ? 1 : 0,
+      progress: Number(mooc ? completed.has(str(i, 'id', 'sourceId', 'coursewareId')) : this.#isSpocComplete(i)),
       required: true,
       raw: i,
     })).filter((l) => l.lessonId);
@@ -1112,18 +1161,21 @@ export class IcveAdapter extends BaseAdapter {
   /* ------------------------------------------------------------- 探测 */
 
   /** 每个板块能不能用（能拉到课程就算通） */
-  async probeDomains({ domain = null } = {}) {
+  async probeDomains({ domain = null, onCourses } = {}) {
     const targets = domain ? [domain] : this.domainKeys;
     const out = {};
     for (const d of targets) {
+      let list;
       try {
         if (!this.tokenOf(d)) throw new Error('没有 access_token（该板块没有通过 passLogin）');
-        const list = await this.listCourses({ domain: d });
+        list = await this.listCourses({ domain: d });
         out[d] = { ok: true, courses: list.length, label: this.cfg(d).label };
         if (!this.logins[d]) this.logins[d] = { uid: this.uid, at: Date.now(), via: 'token' };
       } catch (err) {
-        out[d] = { ok: false, courses: 0, label: this.cfg(d).label, error: String(err?.message || err) };
+        out[d] = { ok: false, courses: 0, label: this.cfg(d).label, ...courseFailure(err) };
+        continue;
       }
+      onCourses?.(d, list);
     }
     return out;
   }

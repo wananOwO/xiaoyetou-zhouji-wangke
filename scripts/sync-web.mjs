@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'web');
 const dest = path.join(root, 'mobile', 'www');
 
-const appIcon = path.join(root, 'assets', 'kosaki-icon.png');
+const appIcon = path.join(root, 'mobile', 'icons', 'store', 'icon-512.png');
 fs.mkdirSync(path.join(src, 'assets'), { recursive: true });
 fs.copyFileSync(appIcon, path.join(src, 'assets', 'kosaki-icon.png'));
 

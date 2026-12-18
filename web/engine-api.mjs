@@ -1,16 +1,4 @@
-/**
- * 本地 API —— 引擎直接跑在页面里，没有服务端。
- *
- * 登录只有一条路：
- *   POST /api/login/token { token }
- *     → 校验凭证 → 探测三个板块 → 建账号返回 { account, okDomains }
- *
- * 为什么不是账号密码直接登：
- *   官方登录页用的是腾讯 / 阿里云的行为验证滑块（tencent-captcha-dy），
- *   那是第三方 JS 组件，App 无法自己渲染，也不该去猜滑块轨迹。
- *   所以做法是：App 内嵌官方登录页 → 用户在里面输账号密码 + 自己滑 →
- *   平台把 token 写进系统 CookieManager → 界面把 token 交给这个接口接管。
- */
+/** WebView 内的本地 API。两种登录方式都复用首次读取到的课程列表。 */
 import { bus } from './core/bus.mjs';
 import { TaskQueue } from './core/queue.mjs';
 import { Store } from './core/store.mjs';
@@ -60,6 +48,17 @@ function saveDb(db) {
 
 export const store = new Store({ initial: loadDb(), save: saveDb, debounceMs: 400 });
 export const queue = new TaskQueue({ concurrency: 2 });
+// WebView 重启时内存队列已消失，不把历史任务显示为仍在运行。
+for (const t of store.db.tasks) {
+  if (['running', 'paused', 'pending'].includes(t.status)) {
+    store.updateTask(t.id, { status: 'stopped', progress: { ...t.progress, current: '上次运行已中断' } });
+  }
+}
+bus.on('event', (e) => {
+  if (e.type === 'task.error') {
+    store.updateTask(e.taskId, { status: e.aborted ? 'stopped' : 'error', error: e.message, finishedAt: Date.now() });
+  }
+});
 
 /* ------------------------------------------------------------- 基础 */
 
@@ -94,11 +93,11 @@ function adapterFor(accountId) {
     account: { ...acc, session: acc.session },
     config: { ...(acc.config || {}), domainBaseUrls: baseUrls, ssoBase: mockSsoBase() },
   });
-  return { adapter, acc };
+  return { adapter, acc, session: acc.session };
 }
 
 function saveSession(accountId, adapter) {
-  store.updateAccount(accountId, { session: adapter.serializeSession(), lastLoginAt: Date.now(), status: 'online' });
+  store.updateAccount(accountId, { session: adapter.serializeSession() });
 }
 
 function httpError(status, msg) {
@@ -139,6 +138,45 @@ function saveAccount({ adapter, username, info, okDomains }) {
   return existing
     ? store.updateAccount(existing.id, patch)
     : store.addAccount({ platform: 'icve', username, credential: {}, ...patch });
+}
+
+function cacheCourses(accountId, courses, errors) {
+  const failed = new Set(errors.map((e) => e.domain));
+  const retained = store.coursesOf(accountId).filter((c) => failed.has(c.domain));
+  const stale = failed.size === IcveAdapter.domains.length;
+  if (!stale) {
+    // 列表页面不需要原始响应，去掉大字段，避免挤满 WebView 本地存储。
+    store.replaceCourses(accountId, [...courses.map(({ raw, ...c }) => c), ...retained]);
+  }
+  const count = courses.length + retained.length;
+  const sync = { count, errors, stale, retained: retained.length, at: Date.now() };
+  store.updateAccount(accountId, { sync });
+  return sync;
+}
+
+async function finishLogin(adapter, username, info, exchanged) {
+  const courses = [];
+  const probe = await adapter.probeDomains({ onCourses: (_, rows) => courses.push(...rows) });
+  const okDomains = [], errors = [];
+  for (const [domain, result] of Object.entries(probe)) {
+    if (result.ok) okDomains.push(domain);
+    else errors.push({ domain, error: result.error, tokenExpired: !!result.tokenExpired });
+  }
+  if (!okDomains.length) {
+    const msg = errors.map((e) => `${adapter.cfg(e.domain).short} ${e.error}`).join('；');
+    return { status: exchanged ? 401 : 409, body: { msg: `读取课程失败，${msg}`, probe, okDomains } };
+  }
+  const acc = saveAccount({ adapter, username, info, okDomains });
+  const sync = cacheCourses(acc.id, courses, errors);
+  store.flush();
+  return { status: 200, body: { account: publicAccount(acc), profile: info, probe, okDomains, exchanged, sync } };
+}
+
+function findEnrollment(stored, ref) {
+  const classId = ref.classId || ref.clazzId;
+  return stored.find((c) => c.domain === ref.domain && c.courseId === ref.courseId
+    && (!ref.courseInfoId || ref.courseInfoId === (c.courseInfoId || c.courseId))
+    && (!classId || classId === (c.classId || c.clazzId)));
 }
 
 export async function handleLocal(method, pathname, { query = '', body = {} } = {}) {
@@ -201,18 +239,7 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
       if (!r.ok) bus.log(null, 'warn', `⚠️ ${adapter.cfg(d).label} 未拿到 access_token：${r.error}`);
     }
 
-    const probe = await adapter.probeDomains();
-    const okDomains = Object.entries(probe).filter(([, v]) => v.ok).map(([d]) => d);
-    for (const [, r] of Object.entries(probe)) {
-      bus.log(null, r.ok ? 'info' : 'warn', r.ok ? `✅ ${r.label} 已就绪（${r.courses} 门课）` : `⚠️ ${r.label} 未通：${r.error}`);
-    }
-    if (!okDomains.length) {
-      return { status: 409, body: { msg: '登录成功但三个板块都拉不到课程，可能账号还没开通（稍后可再点同步试试）', probe, okDomains } };
-    }
-
-    const acc = saveAccount({ adapter, username, info: login.profile, okDomains });
-    bus.log(null, 'info', `✅ 已登录：${acc.nickname}（可用板块：${okDomains.join(' / ')}）`);
-    return { status: 200, body: { account: publicAccount(acc), profile: login.profile, probe, okDomains } };
+    return finishLogin(adapter, username, login.profile);
   }
 
   /**
@@ -243,18 +270,7 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
       return null;
     });
 
-    const probe = await adapter.probeDomains();
-    const okDomains = Object.entries(probe).filter(([, v]) => v.ok).map(([d]) => d);
-    for (const [, r] of Object.entries(probe)) {
-      bus.log(null, r.ok ? 'info' : 'warn', r.ok ? `✅ ${r.label} 已就绪（${r.courses} 门课）` : `⚠️ ${r.label} 未通：${r.error}`);
-    }
-    if (!okDomains.length) {
-      return { status: 401, body: { msg: '凭证能解析，但三个板块都拉不到课程 —— 可能是登录还没完成或凭证已过期', probe } };
-    }
-
-    const acc = saveAccount({ adapter, username: info?.name || info?.studentNo || adapter.uid || 'me', info, okDomains });
-    bus.log(null, 'info', `✅ 已登录：${acc.nickname}（可用板块：${okDomains.join(' / ')}）`);
-    return { status: 200, body: { account: publicAccount(acc), profile: info, probe, okDomains, exchanged } };
+    return finishLogin(adapter, info?.name || info?.studentNo || adapter.uid || 'me', info, exchanged);
   }
 
   /* ---------------------------------------------------------------- 账号 */
@@ -287,21 +303,13 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
 
   mm = m(/^\/api\/accounts\/([\w-]+)\/sync$/);
   if (mm && method === 'POST') {
-    const { adapter } = adapterFor(mm[1]);
+    const { adapter, session } = adapterFor(mm[1]);
     const { byDomain, courses, errors } = await adapter.listAllCourses();
-    const failedDomains = new Set(errors.map((item) => item.domain));
-    const previous = store.coursesOf(mm[1]);
-    const retained = previous.filter((course) => failedDomains.has(course.domain));
-    const merged = [...courses, ...retained];
-    const stale = errors.length === adapter.domainKeys.length && courses.length === 0;
-    if (!stale) store.replaceCourses(mm[1], merged);
+    if (store.findAccount(mm[1])?.session !== session) throw httpError(409, '登录信息已更新，请重新同步');
+    const sync = cacheCourses(mm[1], courses, errors);
     saveSession(mm[1], adapter);
-    const count = stale ? previous.length : merged.length;
-    bus.log(null, stale ? 'warn' : 'info', stale
-      ? `⚠️ 课程同步未成功，保留已有课程：${count} 门`
-      : `🔄 课程同步完成：${count} 门`);
-    for (const e of errors) bus.log(null, 'warn', `⚠️ ${e.domain} 同步失败：${e.error}`);
-    return { status: 200, body: { count, byDomain, errors, stale } };
+    store.flush();
+    return { status: 200, body: { ...sync, byDomain } };
   }
 
   mm = m(/^\/api\/accounts\/([\w-]+)\/courses$/);
@@ -312,7 +320,17 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
       const d = c.domain || 'unknown';
       (byDomain[d] = byDomain[d] || []).push(c);
     }
-    return { status: 200, body: { courses: raw, byDomain } };
+    return { status: 200, body: { courses: raw, byDomain, sync: store.findAccount(mm[1])?.sync } };
+  }
+
+  mm = m(/^\/api\/accounts\/([\w-]+)\/lessons$/);
+  if (mm && method === 'GET') {
+    const course = findEnrollment(store.coursesOf(mm[1]), Object.fromEntries(q(query)));
+    if (!course) throw httpError(404, '课程已变更，请重新同步');
+    const { adapter } = adapterFor(mm[1]);
+    const { lessons } = await adapter.getCourseDetail(course.courseId, course);
+    return { status: 200, body: { lessons: lessons.map(({ title, duration, mediaType, progress }) =>
+      ({ title, duration, mediaType, progress })) } };
   }
 
   /* ---------------------------------------------------------------- 刷课 */
@@ -322,7 +340,7 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
     const stored = store.coursesOf(body.accountId);
     /** 从已同步的课程里补全 courseInfoId / classId —— 真实平台少了这两个提交必失败 */
     const enrich = (ref) => {
-      const hit = stored.find((c) => c.domain === ref.domain && c.courseId === ref.courseId);
+      const hit = findEnrollment(stored, ref);
       return {
         ...ref,
         courseInfoId: ref.courseInfoId || hit?.courseInfoId || ref.courseId,
@@ -379,14 +397,13 @@ export async function handleLocal(method, pathname, { query = '', body = {} } = 
             },
           },
         });
-        saveSession(body.accountId, adapter);
-        for (const r of resu.results) store.updateCourse(body.accountId, r.courseId, { brushedAt: Date.now(), brushed: true });
+        // 任务可能跨越账号重新登录。这里只写任务结果，不用旧任务的会话覆盖新登录凭证。
         const t = store.findTask(task.id);
         store.updateTask(task.id, {
           status: ctx.signal.aborted ? 'stopped' : 'done',
           finishedAt: Date.now(),
           result: resu,
-          progress: { ...(t?.progress || {}), current: '已结束', percent: 100 },
+          progress: { ...(t?.progress || {}), current: '已结束', done: refs.length, percent: 100 },
         });
         return resu;
       },
@@ -475,7 +492,8 @@ export async function localRequest(url, init = {}) {
     const { status, body: data } = await handleLocal(method, pathname, { query, body });
     return wrap(status, data);
   } catch (err) {
-    return wrap(err?.status || 500, { msg: String(err?.message || err) });
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    return wrap(status, { msg: String(err?.message || err) });
   }
 }
 
